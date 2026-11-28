@@ -1,0 +1,407 @@
+import json
+import os
+import re
+from datetime import date, datetime
+from typing import Any, Optional
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+
+from db import ConfigurationError, DatabaseClient, db_client
+from schemas import (
+    CrossVerifyResult,
+    DocExtractionResult,
+    VendorEmailDraftResult,
+)
+
+load_dotenv()
+
+# India GSTIN: 2-digit state code + 10-char PAN + 1 entity + Z + 1 checksum
+INDIA_GSTIN_REGEX = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
+# India IFSC: 4 alpha bank code + '0' + 6 alphanumeric branch code
+INDIA_IFSC_REGEX = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+# US EIN: XX-XXXXXXX
+US_EIN_REGEX = re.compile(r"^\d{2}-\d{7}$")
+# US ABA Routing Number: 9 digits
+US_ROUTING_REGEX = re.compile(r"^\d{9}$")
+
+
+def _get_gemini_client() -> tuple[genai.Client, str]:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or api_key.startswith("your_"):
+        raise ConfigurationError(
+            "GEMINI_API_KEY is not configured. Set GEMINI_API_KEY in backend/.env."
+        )
+    model_name = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+    return genai.Client(api_key=api_key), model_name
+
+
+# ---------------------------------------------------------------------------
+# A. Deterministic Verification Tools (Pure Python — Zero LLM)
+# ---------------------------------------------------------------------------
+
+def validate_jurisdiction_format(country: str, tax_id: str, bank_code: str) -> dict[str, Any]:
+    """
+    Validate Tax ID and Bank Routing/IFSC code format based on vendor jurisdiction.
+    Supports India (GSTIN + IFSC) and US (EIN + 9-digit Routing Number).
+    """
+    raw_country = (country or "").strip()
+    norm_country = raw_country.lower()
+    clean_tax = (tax_id or "").strip().upper()
+    clean_bank = (bank_code or "").strip().upper()
+
+    errors: list[str] = []
+    invalid_fields: list[str] = []
+    tax_valid = False
+    bank_valid = False
+
+    if norm_country in {"india", "in"}:
+        canonical_country = "India"
+        tax_valid = bool(INDIA_GSTIN_REGEX.match(clean_tax))
+        bank_valid = bool(INDIA_IFSC_REGEX.match(clean_bank))
+
+        if not tax_valid:
+            invalid_fields.append("tax_id")
+            errors.append(
+                f"Invalid India GSTIN '{tax_id}'. Expected 15-character alphanumeric GSTIN "
+                f"(e.g., 29AABCN4821K1Z9)."
+            )
+        if not bank_valid:
+            invalid_fields.append("bank_code")
+            errors.append(
+                f"Invalid India IFSC '{bank_code}'. Expected 11-character IFSC with '0' as "
+                f"the 5th character (e.g., HDFC0001234)."
+            )
+
+    elif norm_country in {"us", "usa", "united states", "united states of america"}:
+        canonical_country = "US"
+        tax_valid = bool(US_EIN_REGEX.match(clean_tax))
+        bank_valid = bool(US_ROUTING_REGEX.match(clean_bank))
+
+        if not tax_valid:
+            invalid_fields.append("tax_id")
+            errors.append(
+                f"Invalid US EIN '{tax_id}'. Expected 9-digit EIN formatted as XX-XXXXXXX "
+                f"(e.g., 12-3456789)."
+            )
+        if not bank_valid:
+            invalid_fields.append("bank_code")
+            errors.append(
+                f"Invalid US Routing Number '{bank_code}'. Expected 9 digits (e.g., 021000021)."
+            )
+    else:
+        canonical_country = raw_country or "Unknown"
+        invalid_fields.extend(["country", "tax_id", "bank_code"])
+        errors.append(
+            f"Unsupported jurisdiction '{country}'. Supported jurisdictions are India and US."
+        )
+
+    passed = tax_valid and bank_valid
+    message = (
+        f"Jurisdiction format validated for {canonical_country} (Tax ID & Bank Code valid)."
+        if passed
+        else " ".join(errors)
+    )
+
+    return {
+        "passed": passed,
+        "country": canonical_country,
+        "tax_id_valid": tax_valid,
+        "bank_code_valid": bank_valid,
+        "invalid_fields": invalid_fields,
+        "errors": errors,
+        "message": message,
+    }
+
+
+def _parse_date_flexible(date_str: str) -> Optional[date]:
+    cleaned = date_str.strip()
+    # Handle ISO datetime strings like 2026-10-15T00:00:00Z
+    if "T" in cleaned:
+        cleaned = cleaned.split("T", 1)[0]
+
+    formats = (
+        "%Y-%m-%d",
+        "%d/%m/%Y",
+        "%m/%d/%Y",
+        "%d-%m-%Y",
+        "%Y/%m/%d",
+        "%d %b %Y",
+        "%d %B %Y",
+        "%b %d, %Y",
+        "%B %d, %Y",
+    )
+    for fmt in formats:
+        try:
+            return datetime.strptime(cleaned, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def check_document_expiry(expiry_date_str: Optional[str]) -> dict[str, Any]:
+    """
+    Parse expiry_date_str and compare against today's date.
+    Returns status ('valid' | 'expired' | 'missing') and days_overdue.
+    """
+    if not expiry_date_str or not str(expiry_date_str).strip():
+        return {
+            "passed": False,
+            "status": "missing",
+            "expiry_date": None,
+            "days_overdue": 0,
+            "message": "No expiry date could be found on the compliance document.",
+        }
+
+    parsed = _parse_date_flexible(str(expiry_date_str))
+    if parsed is None:
+        return {
+            "passed": False,
+            "status": "missing",
+            "expiry_date": str(expiry_date_str),
+            "days_overdue": 0,
+            "message": f"Unable to parse compliance document expiry date '{expiry_date_str}'.",
+        }
+
+    today = date.today()
+    if parsed < today:
+        days_overdue = (today - parsed).days
+        return {
+            "passed": False,
+            "status": "expired",
+            "expiry_date": parsed.isoformat(),
+            "days_overdue": days_overdue,
+            "message": (
+                f"Compliance document expired on {parsed.isoformat()} "
+                f"({days_overdue} days overdue)."
+            ),
+        }
+
+    return {
+        "passed": True,
+        "status": "valid",
+        "expiry_date": parsed.isoformat(),
+        "days_overdue": 0,
+        "message": f"Compliance document is valid until {parsed.isoformat()}.",
+    }
+
+
+def check_duplicates_watchlist(
+    entity_name: str,
+    tax_id: str,
+    bank_account: str,
+    db: Optional[DatabaseClient] = None,
+    current_ticket_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """
+    Query Supabase watchlist and existing tickets for sanctioned entities
+    or duplicate tax IDs / bank accounts.
+    """
+    client = db or db_client
+    watchlist_hits = client.query_watchlist(entity_name, tax_id, bank_account)
+    duplicate_tickets = client.query_duplicate_tickets(
+        tax_id, bank_account, exclude_ticket_id=current_ticket_id
+    )
+
+    watchlist_hit = len(watchlist_hits) > 0
+    duplicate_hit = len(duplicate_tickets) > 0
+    flagged = watchlist_hit or duplicate_hit
+
+    reasons: list[str] = []
+    if watchlist_hit:
+        for hit in watchlist_hits:
+            reasons.append(
+                f"Watchlist match ({', '.join(hit.get('matched_on', []))}): "
+                f"{hit.get('entity_name')} — {hit.get('reason')}"
+            )
+    if duplicate_hit:
+        for dup in duplicate_tickets:
+            reasons.append(
+                f"Duplicate {', '.join(dup.get('matched_on', []))} already registered "
+                f"on ticket {dup.get('ticket_code')} ({dup.get('legal_name') or dup.get('vendor_id')}, "
+                f"status: {dup.get('status')})."
+            )
+
+    message = (
+        "No sanctions watchlist matches or duplicate tax/bank records found."
+        if not flagged
+        else " ".join(reasons)
+    )
+
+    return {
+        "passed": not flagged,
+        "flagged": flagged,
+        "watchlist_hit": watchlist_hit,
+        "duplicate_hit": duplicate_hit,
+        "watchlist_hits": watchlist_hits,
+        "duplicate_tickets": duplicate_tickets,
+        "message": message,
+    }
+
+
+# ---------------------------------------------------------------------------
+# B. AI / Multimodal Tools (gemini-4-hydrogen via google-genai)
+# ---------------------------------------------------------------------------
+
+def parse_and_classify_doc(
+    file_bytes: bytes,
+    mime_type: str,
+    expected_doc_type: str,
+) -> dict[str, Any]:
+    """
+    Use Gemini native multimodal vision to classify the uploaded document and extract
+    structured compliance fields without external OCR.
+    """
+    client, model_name = _get_gemini_client()
+
+    prompt = f"""
+You are a senior vendor compliance document analyst.
+Inspect the attached document (PDF or image) using native multimodal vision.
+
+The vendor uploaded this file into the slot expecting: "{expected_doc_type}".
+Slot definitions:
+- "tax_cert": Official tax registration certificate (e.g., GST REG-06, IRS W-9 / EIN letter).
+- "bank_proof": Cancelled cheque, bank statement header, or bank account verification letter showing account holder, account number, and IFSC/routing code.
+- "compliance_doc": Regulatory or security/quality compliance certificate (e.g., ISO 27001, ISO 9001, SOC 2, business license) with issue/expiry dates.
+- "unrelated": Anything else (marketing brochure, invoice, blank page, random photo, wrong document type entirely).
+
+Tasks:
+1. Classify the document into exactly one of: "tax_cert", "bank_proof", "compliance_doc", or "unrelated".
+2. Set matches_expected_type = true ONLY if classified_type equals "{expected_doc_type}".
+3. Extract all visible fields accurately (return null if not present):
+   - entity_name (legal business name / certified organization)
+   - trade_name (trade name / DBA if listed separately)
+   - tax_id (GSTIN, EIN, etc.)
+   - account_holder_name (beneficiary / account holder name on bank proof)
+   - account_number
+   - bank_code (IFSC or Routing Number)
+   - expiry_date (prefer YYYY-MM-DD format if clearly stated)
+4. Provide a confidence score between 0.0 and 1.0 and concise notes summarizing what the document is.
+""".strip()
+
+    response = client.models.generate_content(
+        model=model_name,
+        contents=[
+            types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
+            prompt,
+        ],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=DocExtractionResult,
+            temperature=0.0,
+        ),
+    )
+
+    parsed: Optional[DocExtractionResult] = getattr(response, "parsed", None)
+    if parsed is None:
+        parsed = DocExtractionResult.model_validate_json(response.text)
+
+    data = parsed.model_dump()
+    data["matches_expected_type"] = data["classified_type"] == expected_doc_type
+    return data
+
+
+def cross_verify_fields(
+    submitted_data: dict[str, Any],
+    extracted_data: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Compare vendor-submitted form fields against Gemini-extracted document fields.
+    Classifies each field discrepancy as EXACT_MATCH, SOFT_VARIATION, or HARD_CONFLICT.
+    """
+    client, model_name = _get_gemini_client()
+
+    prompt = f"""
+You are a vendor risk & compliance verification engine.
+Compare the vendor's submitted form data against the extracted fields from their uploaded documents.
+
+SUBMITTED FORM DATA:
+{json.dumps(submitted_data, indent=2)}
+
+EXTRACTED DOCUMENT DATA:
+{json.dumps(extracted_data, indent=2)}
+
+Classification Rubric:
+1. EXACT_MATCH:
+   - Values represent the exact same entity/identifier (ignoring case, whitespace, minor punctuation).
+2. SOFT_VARIATION:
+   - Legitimate DBA / Trade Name vs. Full Legal Name (e.g., "CloudSpark" vs. "CloudSpark Technologies Pvt Ltd", or "Pvt Ltd" vs. "Private Limited", "Inc." vs. "Incorporated"), especially when Tax ID or Trade Name supports the link.
+   - Or a form entry typo / wrong-jurisdiction format in tax_id or bank_code when the business entity name and bank account holder name match the documents.
+   - Or minor address/branch formatting differences.
+3. HARD_CONFLICT:
+   - Corporate entity name on form/tax cert vs. an unrelated personal individual's bank account (e.g., "Apex Tech Solutions Pvt Ltd" vs. "Rohan Verma").
+   - Two completely different businesses across form, tax certificate, and bank proof.
+   - Mismatched account numbers or two different valid company Tax IDs belonging to different legal entities.
+
+Note: Do NOT mark an unrelated/missing compliance certificate as HARD_CONFLICT here; only evaluate identity, tax, and banking field consistency across the submitted form and parsed tax/bank/compliance documents.
+
+Compare at minimum these fields:
+- legal_name (vs tax_cert entity_name/trade_name and compliance_doc entity_name)
+- account_holder_name (submitted legal_name vs bank_proof account_holder_name)
+- tax_id (submitted tax_id vs tax_cert tax_id)
+- bank_account (submitted bank_account vs bank_proof account_number)
+- bank_code (submitted bank_code vs bank_proof bank_code)
+
+Set overall_classification to:
+- HARD_CONFLICT if ANY comparison is HARD_CONFLICT.
+- Else SOFT_VARIATION if ANY comparison is SOFT_VARIATION.
+- Else EXACT_MATCH.
+""".strip()
+
+    response = client.models.generate_content(
+        model=model_name,
+        contents=[prompt],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=CrossVerifyResult,
+            temperature=0.0,
+        ),
+    )
+
+    parsed: Optional[CrossVerifyResult] = getattr(response, "parsed", None)
+    if parsed is None:
+        parsed = CrossVerifyResult.model_validate_json(response.text)
+
+    return parsed.model_dump()
+
+
+def draft_vendor_email(
+    vendor_name: str,
+    status: str,
+    failed_checks: list[dict[str, Any]],
+) -> str:
+    """
+    Generate a polite, specific vendor notice/email citing only failed checks and exact next steps.
+    """
+    client, model_name = _get_gemini_client()
+
+    prompt = f"""
+Draft a clear, professional, polite email notice to vendor "{vendor_name}".
+
+Ticket Final Status: {status}
+Failed / Flagged Checks:
+{json.dumps(failed_checks, indent=2)}
+
+Rules:
+- If status is APPROVED: Write a brief, welcoming confirmation that onboarding verification passed with no pending actions.
+- If status is REJECTED: Write a formal, firm, professional rejection notice citing the exact compliance/credibility conflicts found, stating the application cannot proceed.
+- If status is PENDING: Write a helpful action notice citing ONLY the specific failed/flagged checks listed above and giving exact, actionable next steps for the vendor (or noting that compliance review is underway for DBA/trade-name verification).
+- Keep the email concise, well-formatted, and free of internal system jargon or unverified claims.
+""".strip()
+
+    response = client.models.generate_content(
+        model=model_name,
+        contents=[prompt],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=VendorEmailDraftResult,
+            temperature=0.2,
+        ),
+    )
+
+    parsed: Optional[VendorEmailDraftResult] = getattr(response, "parsed", None)
+    if parsed is None:
+        parsed = VendorEmailDraftResult.model_validate_json(response.text)
+
+    return f"Subject: {parsed.subject}\n\n{parsed.body}"

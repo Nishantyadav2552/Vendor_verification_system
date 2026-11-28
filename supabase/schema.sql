@@ -1,0 +1,116 @@
+-- Vendor Onboarding Verification System - Supabase Schema & Seed Data
+-- Run this in the Supabase SQL Editor.
+
+-- Enable pgcrypto for gen_random_uuid()
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- 1. Tickets table
+CREATE TABLE IF NOT EXISTS public.tickets (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_code TEXT UNIQUE NOT NULL,
+    vendor_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'IN_PROGRESS'
+        CHECK (status IN ('IN_PROGRESS', 'APPROVED', 'PENDING', 'REJECTED')),
+    risk_level TEXT NOT NULL DEFAULT 'LOW'
+        CHECK (risk_level IN ('LOW', 'MEDIUM', 'HIGH')),
+    submitted_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+    extracted_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+    agent_reasoning TEXT DEFAULT '',
+    vendor_email_draft TEXT DEFAULT '',
+    clarification_round INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tickets_vendor_id ON public.tickets (vendor_id);
+CREATE INDEX IF NOT EXISTS idx_tickets_status ON public.tickets (status);
+CREATE INDEX IF NOT EXISTS idx_tickets_risk_level ON public.tickets (risk_level);
+CREATE INDEX IF NOT EXISTS idx_tickets_created_at ON public.tickets (created_at DESC);
+
+-- Auto-update updated_at trigger
+CREATE OR REPLACE FUNCTION public.set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_tickets_updated_at ON public.tickets;
+CREATE TRIGGER trg_tickets_updated_at
+    BEFORE UPDATE ON public.tickets
+    FOR EACH ROW
+    EXECUTE FUNCTION public.set_updated_at();
+
+-- 2. Chat messages table
+CREATE TABLE IF NOT EXISTS public.chat_messages (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_id UUID NOT NULL REFERENCES public.tickets(id) ON DELETE CASCADE,
+    sender TEXT NOT NULL CHECK (sender IN ('vendor', 'agent')),
+    message_type TEXT NOT NULL
+        CHECK (message_type IN ('text', 'form_card', 'upload_card', 'fix_widget', 'ticket_card')),
+    content JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_ticket_id ON public.chat_messages (ticket_id, created_at ASC);
+
+-- 3. Audit logs table
+CREATE TABLE IF NOT EXISTS public.audit_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_id UUID NOT NULL REFERENCES public.tickets(id) ON DELETE CASCADE,
+    actor TEXT NOT NULL CHECK (actor IN ('agent', 'human_reviewer')),
+    action TEXT NOT NULL CHECK (action IN ('tool_call', 'status_change', 'override')),
+    details JSONB NOT NULL DEFAULT '{}'::jsonb,
+    override_reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_ticket_id ON public.audit_logs (ticket_id, created_at ASC);
+
+-- 4. Watchlist table
+CREATE TABLE IF NOT EXISTS public.watchlist (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    entity_name TEXT NOT NULL,
+    tax_id TEXT NOT NULL,
+    bank_account TEXT NOT NULL,
+    reason TEXT NOT NULL
+);
+
+-- Seed 3 mock blacklisted/sanctioned entities (idempotent)
+DELETE FROM public.watchlist
+WHERE tax_id IN ('29AAACB1234F1Z5', '94-3829104', '27AADCS9988K1Z2');
+
+INSERT INTO public.watchlist (entity_name, tax_id, bank_account, reason) VALUES
+    (
+        'Blackstone Shell Trading Pvt Ltd',
+        '29AAACB1234F1Z5',
+        '998877665544',
+        'OFAC / Sanctions List Match: Shell company flagged for wire-fraud diversion.'
+    ),
+    (
+        'Meridian Offshore Holdings LLC',
+        '94-3829104',
+        '440019283746',
+        'AML Enforcement Watchlist: Unverified offshore beneficial ownership.'
+    ),
+    (
+        'Shadowline Logistics Corp',
+        '27AADCS9988K1Z2',
+        '112233445566',
+        'Internal Fraud Blocklist: Repeated submission of forged tax certificates.'
+    );
+
+-- 5. Storage bucket: vendor-docs
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('vendor-docs', 'vendor-docs', false)
+ON CONFLICT (id) DO NOTHING;
+
+-- Optional: Allow service_role full access (default in Supabase, explicit policy for clarity)
+DROP POLICY IF EXISTS "Service role full access to vendor-docs" ON storage.objects;
+CREATE POLICY "Service role full access to vendor-docs"
+    ON storage.objects
+    FOR ALL
+    TO service_role
+    USING (bucket_id = 'vendor-docs')
+    WITH CHECK (bucket_id = 'vendor-docs');

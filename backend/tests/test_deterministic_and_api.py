@@ -1,0 +1,796 @@
+import asyncio
+import json
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BACKEND_DIR))
+
+from agent import run_verification_workflow  # noqa: E402
+import main as main_module  # noqa: E402
+from tools import (  # noqa: E402
+    check_document_expiry,
+    check_duplicates_watchlist,
+    validate_jurisdiction_format,
+)
+
+
+class FakeDB:
+    def __init__(self):
+        self.tickets = {}
+        self.messages = []
+        self.audit_logs = []
+
+    def is_configured(self):
+        return True
+
+    def create_ticket(self, vendor_id, submitted_data, status="IN_PROGRESS", risk_level="LOW"):
+        tid = f"ticket-{len(self.tickets) + 1}"
+        row = {
+            "id": tid,
+            "ticket_code": f"VND-2026-{len(self.tickets) + 1:04d}",
+            "vendor_id": vendor_id,
+            "status": status,
+            "risk_level": risk_level,
+            "submitted_data": submitted_data,
+            "extracted_data": {},
+            "agent_reasoning": "",
+            "vendor_email_draft": "",
+            "clarification_round": 0,
+            "created_at": "2026-11-28T10:00:00Z",
+        }
+        self.tickets[tid] = row
+        return row
+
+    def get_latest_pending_ticket(self, vendor_id):
+        for row in reversed(list(self.tickets.values())):
+            if row["vendor_id"] == vendor_id and row["status"] in ("PENDING", "IN_PROGRESS"):
+                return row
+        return None
+
+    def get_ticket(self, ticket_id):
+        return self.tickets.get(ticket_id)
+
+    def update_ticket(self, ticket_id, updates):
+        self.tickets[ticket_id].update(updates)
+        return self.tickets[ticket_id]
+
+    def list_tickets(self, status=None, risk_level=None):
+        rows = list(self.tickets.values())
+        if status and status != "ALL":
+            rows = [r for r in rows if r["status"] == status]
+        if risk_level and risk_level != "ALL":
+            rows = [r for r in rows if r["risk_level"] == risk_level]
+        return rows
+
+    def upload_document(self, vendor_id, ticket_id, doc_slot, filename, file_bytes, content_type):
+        return f"vendor-docs/{vendor_id}/{ticket_id}/{doc_slot}_{filename}"
+
+    def add_chat_message(self, ticket_id, sender, message_type, content):
+        entry = {
+            "id": f"msg-{len(self.messages) + 1}",
+            "ticket_id": ticket_id,
+            "sender": sender,
+            "message_type": message_type,
+            "content": content,
+            "created_at": "2026-11-28T10:01:00Z",
+        }
+        self.messages.append(entry)
+        return entry
+
+    def get_chat_messages(self, ticket_id):
+        return [m for m in self.messages if m["ticket_id"] == ticket_id]
+
+    def add_audit_log(self, ticket_id, actor, action, details, override_reason=None):
+        entry = {
+            "id": f"log-{len(self.audit_logs) + 1}",
+            "ticket_id": ticket_id,
+            "actor": actor,
+            "action": action,
+            "details": details,
+            "override_reason": override_reason,
+            "created_at": "2026-11-28T10:01:00Z",
+        }
+        self.audit_logs.append(entry)
+        return entry
+
+    def get_audit_logs(self, ticket_id):
+        return [l for l in self.audit_logs if l["ticket_id"] == ticket_id]
+
+    def query_watchlist(self, entity_name: str, tax_id: str, bank_account: str):
+        if tax_id.upper() == "29AAACB1234F1Z5":
+            return [
+                {
+                    "entity_name": "Blackstone Shell Trading Pvt Ltd",
+                    "tax_id": "29AAACB1234F1Z5",
+                    "reason": "OFAC Match",
+                    "matched_on": ["tax_id"],
+                }
+            ]
+        return []
+
+    def query_duplicate_tickets(self, tax_id: str, bank_account: str, exclude_ticket_id=None):
+        if bank_account == "999988887777":
+            return [
+                {
+                    "ticket_id": "t-prev",
+                    "ticket_code": "VND-2026-0001",
+                    "vendor_id": "VND-OTHER",
+                    "status": "APPROVED",
+                    "matched_on": ["bank_account"],
+                }
+            ]
+        return []
+
+
+def _dummy_files():
+    return {
+        "tax_cert": {"filename": "tax.pdf", "mime_type": "application/pdf", "bytes": b"%PDF-1.4"},
+        "bank_proof": {"filename": "bank.pdf", "mime_type": "application/pdf", "bytes": b"%PDF-1.4"},
+        "compliance_doc": {"filename": "iso.pdf", "mime_type": "application/pdf", "bytes": b"%PDF-1.4"},
+    }
+
+
+def _fake_parse_valid(_bytes, _mime, expected):
+    future_exp = (date.today() + timedelta(days=365)).isoformat()
+    if expected == "tax_cert":
+        return {
+            "classified_type": "tax_cert",
+            "expected_type": "tax_cert",
+            "matches_expected_type": True,
+            "entity_name": "NovaGrid Systems Pvt Ltd",
+            "tax_id": "29AABCN4821K1Z9",
+            "confidence": 0.99,
+            "notes": "GST cert",
+        }
+    if expected == "bank_proof":
+        return {
+            "classified_type": "bank_proof",
+            "expected_type": "bank_proof",
+            "matches_expected_type": True,
+            "account_holder_name": "NovaGrid Systems Pvt Ltd",
+            "account_number": "50200048192034",
+            "bank_code": "HDFC0001234",
+            "confidence": 0.98,
+            "notes": "Cancelled cheque",
+        }
+    return {
+        "classified_type": "compliance_doc",
+        "expected_type": "compliance_doc",
+        "matches_expected_type": True,
+        "entity_name": "NovaGrid Systems Pvt Ltd",
+        "expiry_date": future_exp,
+        "confidence": 0.97,
+        "notes": "ISO 27001",
+    }
+
+
+def test_validate_jurisdiction_india():
+    ok = validate_jurisdiction_format("India", "29AABCN4821K1Z9", "HDFC0001234")
+    assert ok["passed"] is True
+    assert ok["tax_id_valid"] is True
+    assert ok["bank_code_valid"] is True
+
+    bad = validate_jurisdiction_format("India", "12-3456789", "ICIC000")
+    assert bad["passed"] is False
+    assert bad["tax_id_valid"] is False
+    assert bad["bank_code_valid"] is False
+    assert set(bad["invalid_fields"]) == {"tax_id", "bank_code"}
+
+
+def test_validate_jurisdiction_us():
+    ok = validate_jurisdiction_format("US", "12-3456789", "021000021")
+    assert ok["passed"] is True
+
+    bad = validate_jurisdiction_format("US", "29AABCN4821K1Z9", "12345")
+    assert bad["passed"] is False
+    assert bad["tax_id_valid"] is False
+    assert bad["bank_code_valid"] is False
+
+
+def test_check_document_expiry():
+    future = (date.today() + timedelta(days=90)).isoformat()
+    ok = check_document_expiry(future)
+    assert ok["passed"] is True
+    assert ok["status"] == "valid"
+    assert ok["days_overdue"] == 0
+
+    past = (date.today() - timedelta(days=185)).isoformat()
+    exp = check_document_expiry(past)
+    assert exp["passed"] is False
+    assert exp["status"] == "expired"
+    assert exp["days_overdue"] == 185
+
+    missing = check_document_expiry(None)
+    assert missing["passed"] is False
+    assert missing["status"] == "missing"
+
+
+def test_check_duplicates_watchlist():
+    fake_db = FakeDB()
+    clean = check_duplicates_watchlist("NovaGrid", "29AABCN4821K1Z9", "50200048192034", db=fake_db)
+    assert clean["passed"] is True
+    assert clean["flagged"] is False
+
+    wl = check_duplicates_watchlist("Blackstone", "29AAACB1234F1Z5", "111", db=fake_db)
+    assert wl["passed"] is False
+    assert wl["watchlist_hit"] is True
+
+    dup = check_duplicates_watchlist("Other Corp", "29AABCN4821K1Z9", "999988887777", db=fake_db)
+    assert dup["passed"] is False
+    assert dup["duplicate_hit"] is True
+
+
+async def test_langgraph_all_scenarios():
+    fake_db = FakeDB()
+
+    # 1. Happy Path -> APPROVED (LOW)
+    events = []
+
+    async def cap(ev, data):
+        events.append((ev, data))
+
+    with (
+        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch(
+            "agent.cross_verify_fields",
+            return_value={
+                "overall_classification": "EXACT_MATCH",
+                "comparisons": [],
+                "summary": "All fields match.",
+            },
+        ),
+        patch("agent.draft_vendor_email", return_value="Subject: Approved\n\nWelcome!"),
+    ):
+        res = await run_verification_workflow(
+            {
+                "mode": "submit",
+                "vendor_id": "VND-NOVAGRID-01",
+                "submitted_data": {
+                    "legal_name": "NovaGrid Systems Pvt Ltd",
+                    "country": "India",
+                    "tax_id": "29AABCN4821K1Z9",
+                    "bank_account": "50200048192034",
+                    "bank_code": "HDFC0001234",
+                },
+                "files": _dummy_files(),
+            },
+            emit=cap,
+            db=fake_db,
+        )
+        assert res["routing_outcome"] == "APPROVED"
+        assert res["risk_level"] == "LOW"
+        assert any(e[0] == "ticket_generated" for e in events)
+        assert len(fake_db.audit_logs) >= 7
+
+    # 2. Hard Conflict (Beneficiary Fraud) -> REJECTED (HIGH), NO clarification loop
+    events_fraud = []
+
+    async def cap_fraud(ev, data):
+        events_fraud.append((ev, data))
+
+    with (
+        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch(
+            "agent.cross_verify_fields",
+            return_value={
+                "overall_classification": "HARD_CONFLICT",
+                "comparisons": [
+                    {
+                        "field": "account_holder_name",
+                        "submitted_value": "Apex Tech Solutions Pvt Ltd",
+                        "extracted_value": "Rohan Verma",
+                        "classification": "HARD_CONFLICT",
+                        "reason": "Corporate entity vs personal savings account.",
+                    }
+                ],
+                "summary": "Beneficiary mismatch.",
+            },
+        ),
+        patch("agent.draft_vendor_email", return_value="Subject: Rejected\n\nRejected."),
+    ):
+        res = await run_verification_workflow(
+            {
+                "mode": "submit",
+                "vendor_id": "VND-APEXTECH-02",
+                "submitted_data": {
+                    "legal_name": "Apex Tech Solutions Pvt Ltd",
+                    "country": "India",
+                    "tax_id": "27AAACA7712M1Z4",
+                    "bank_account": "309184756201",
+                    "bank_code": "SBIN0004512",
+                },
+                "files": _dummy_files(),
+            },
+            emit=cap_fraud,
+            db=fake_db,
+        )
+        assert res["routing_outcome"] == "REJECTED"
+        assert res["risk_level"] == "HIGH"
+        assert not any(e[0] == "clarification_needed" for e in events_fraud)
+
+    # 3. Watchlist Hit -> REJECTED (HIGH), NO clarification loop
+    events_wl = []
+
+    async def cap_wl(ev, data):
+        events_wl.append((ev, data))
+
+    with (
+        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch(
+            "agent.cross_verify_fields",
+            return_value={
+                "overall_classification": "EXACT_MATCH",
+                "comparisons": [],
+                "summary": "Match.",
+            },
+        ),
+        patch("agent.draft_vendor_email", return_value="Subject: Rejected\n\nSanctions match."),
+    ):
+        res = await run_verification_workflow(
+            {
+                "mode": "submit",
+                "vendor_id": "VND-BLACKSTONE",
+                "submitted_data": {
+                    "legal_name": "Blackstone Shell Trading Pvt Ltd",
+                    "country": "India",
+                    "tax_id": "29AAACB1234F1Z5",
+                    "bank_account": "998877665544",
+                    "bank_code": "HDFC0001234",
+                },
+                "files": _dummy_files(),
+            },
+            emit=cap_wl,
+            db=fake_db,
+        )
+        assert res["routing_outcome"] == "REJECTED"
+        assert res["risk_level"] == "HIGH"
+        assert not any(e[0] == "clarification_needed" for e in events_wl)
+
+    # 4. Jurisdiction Conflict -> CLARIFY (edit_fields) -> Clarify Round 1 fixes -> APPROVED
+    events_jur = []
+
+    async def cap_jur(ev, data):
+        events_jur.append((ev, data))
+
+    with (
+        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch(
+            "agent.cross_verify_fields",
+            return_value={
+                "overall_classification": "EXACT_MATCH",
+                "comparisons": [],
+                "summary": "Entity matches.",
+            },
+        ),
+        patch("agent.draft_vendor_email", return_value="Subject: Approved\n\nFixed!"),
+    ):
+        res1 = await run_verification_workflow(
+            {
+                "mode": "submit",
+                "vendor_id": "VND-VERVE-03",
+                "submitted_data": {
+                    "legal_name": "Verve Industrial Components Pvt Ltd",
+                    "country": "India",
+                    "tax_id": "12-3456789",
+                    "bank_account": "918020045128901",
+                    "bank_code": "ICIC000",
+                },
+                "files": _dummy_files(),
+            },
+            emit=cap_jur,
+            db=fake_db,
+        )
+        assert res1["routing_outcome"] == "CLARIFY"
+        assert res1["fix_widget"]["widget_type"] == "edit_fields"
+        tid = res1["ticket_id"]
+
+        # Resume with valid GSTIN & IFSC; verify only affected tools run (no parse_* re-runs)
+        events_jur2 = []
+
+        async def cap_jur2(ev, data):
+            events_jur2.append((ev, data))
+
+        res2 = await run_verification_workflow(
+            {
+                "mode": "clarify",
+                "ticket_id": tid,
+                "vendor_id": "VND-VERVE-03",
+                "files": {},
+                "clarification_payload": {
+                    "field_updates": {
+                        "tax_id": "33AAACV9102D1Z7",
+                        "bank_code": "ICIC0000842",
+                    },
+                    "explanation": "",
+                    "skip": False,
+                },
+            },
+            emit=cap_jur2,
+            db=fake_db,
+        )
+        assert res2["routing_outcome"] == "APPROVED"
+        started_tools = [d["tool"] for ev, d in events_jur2 if ev == "tool_start"]
+        assert "parse_tax_cert" not in started_tools
+        assert "validate_jurisdiction_format" in started_tools
+
+    # 5. Wrong/Expired Doc -> CLARIFY (reupload) -> Skip ("I don't have this right now") -> PENDING (MEDIUM)
+    def fake_parse_wrong_comp(b, m, expected):
+        if expected == "compliance_doc":
+            return {
+                "classified_type": "unrelated",
+                "expected_type": "compliance_doc",
+                "matches_expected_type": False,
+                "confidence": 0.95,
+                "notes": "Marketing brochure",
+            }
+        return _fake_parse_valid(b, m, expected)
+
+    events_exp = []
+
+    async def cap_exp(ev, data):
+        events_exp.append((ev, data))
+
+    with (
+        patch("agent.parse_and_classify_doc", side_effect=fake_parse_wrong_comp),
+        patch(
+            "agent.cross_verify_fields",
+            return_value={
+                "overall_classification": "EXACT_MATCH",
+                "comparisons": [],
+                "summary": "Tax/bank match.",
+            },
+        ),
+        patch("agent.draft_vendor_email", return_value="Subject: Action Required\n\nPlease send ISO cert."),
+    ):
+        res_w = await run_verification_workflow(
+            {
+                "mode": "submit",
+                "vendor_id": "VND-KINETIX-04",
+                "submitted_data": {
+                    "legal_name": "Kinetix Freight Services Pvt Ltd",
+                    "country": "India",
+                    "tax_id": "07AAACK6391P1Z3",
+                    "bank_account": "604918273645",
+                    "bank_code": "UTIB0000391",
+                },
+                "files": _dummy_files(),
+            },
+            emit=cap_exp,
+            db=fake_db,
+        )
+        assert res_w["routing_outcome"] == "CLARIFY"
+        assert res_w["fix_widget"]["widget_type"] == "reupload"
+        assert res_w["fix_widget"]["target_slot"] == "compliance_doc"
+
+        res_skip = await run_verification_workflow(
+            {
+                "mode": "clarify",
+                "ticket_id": res_w["ticket_id"],
+                "vendor_id": "VND-KINETIX-04",
+                "files": {},
+                "clarification_payload": {"field_updates": {}, "explanation": "", "skip": True},
+            },
+            emit=cap_exp,
+            db=fake_db,
+        )
+        assert res_skip["routing_outcome"] == "PENDING"
+        assert res_skip["risk_level"] == "MEDIUM"
+
+    # 6. DBA Soft Variation -> CLARIFY (explain_dba) -> Explanation -> PENDING (LOW risk)
+    events_dba = []
+
+    async def cap_dba(ev, data):
+        events_dba.append((ev, data))
+
+    with (
+        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch(
+            "agent.cross_verify_fields",
+            return_value={
+                "overall_classification": "SOFT_VARIATION",
+                "comparisons": [
+                    {
+                        "field": "legal_name",
+                        "submitted_value": "CloudSpark",
+                        "extracted_value": "CloudSpark Technologies Pvt Ltd",
+                        "classification": "SOFT_VARIATION",
+                        "reason": "Trade name / DBA variation.",
+                    }
+                ],
+                "summary": "DBA variation detected.",
+            },
+        ),
+        patch("agent.draft_vendor_email", return_value="Subject: Pending Review\n\nUnder review."),
+    ):
+        res_dba1 = await run_verification_workflow(
+            {
+                "mode": "submit",
+                "vendor_id": "VND-CLOUDSPARK-05",
+                "submitted_data": {
+                    "legal_name": "CloudSpark",
+                    "country": "India",
+                    "tax_id": "29AAACC5519R1Z8",
+                    "bank_account": "771829304857",
+                    "bank_code": "KKBK0000421",
+                },
+                "files": _dummy_files(),
+            },
+            emit=cap_dba,
+            db=fake_db,
+        )
+        assert res_dba1["routing_outcome"] == "CLARIFY"
+        assert res_dba1["fix_widget"]["widget_type"] == "explain_dba"
+
+        res_dba2 = await run_verification_workflow(
+            {
+                "mode": "clarify",
+                "ticket_id": res_dba1["ticket_id"],
+                "vendor_id": "VND-CLOUDSPARK-05",
+                "files": {},
+                "clarification_payload": {
+                    "field_updates": {},
+                    "explanation": "CloudSpark is our registered trade name.",
+                    "skip": False,
+                },
+            },
+            emit=cap_dba,
+            db=fake_db,
+        )
+        assert res_dba2["routing_outcome"] == "PENDING"
+        assert res_dba2["risk_level"] == "LOW"
+
+    # 7. 2-round clarification cap -> unresolved after 2 rounds -> PENDING (MEDIUM)
+    events_cap = []
+
+    async def cap_2rnd(ev, data):
+        events_cap.append((ev, data))
+
+    with (
+        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch(
+            "agent.cross_verify_fields",
+            return_value={
+                "overall_classification": "EXACT_MATCH",
+                "comparisons": [],
+                "summary": "Match.",
+            },
+        ),
+        patch("agent.draft_vendor_email", return_value="Subject: Pending\n\nStill invalid format."),
+    ):
+        r0 = await run_verification_workflow(
+            {
+                "mode": "submit",
+                "vendor_id": "VND-CAP-06",
+                "submitted_data": {
+                    "legal_name": "Verve Industrial Components Pvt Ltd",
+                    "country": "India",
+                    "tax_id": "BAD1",
+                    "bank_account": "918020045128901",
+                    "bank_code": "BADIFSC",
+                },
+                "files": _dummy_files(),
+            },
+            emit=cap_2rnd,
+            db=fake_db,
+        )
+        assert r0["routing_outcome"] == "CLARIFY"
+        tid_cap = r0["ticket_id"]
+
+        # Round 1 still invalid -> still CLARIFY
+        r1 = await run_verification_workflow(
+            {
+                "mode": "clarify",
+                "ticket_id": tid_cap,
+                "vendor_id": "VND-CAP-06",
+                "files": {},
+                "clarification_payload": {
+                    "field_updates": {"tax_id": "BAD2", "bank_code": "BADIFSC2"},
+                    "explanation": "",
+                    "skip": False,
+                },
+            },
+            emit=cap_2rnd,
+            db=fake_db,
+        )
+        assert r1["routing_outcome"] == "CLARIFY"
+
+        # Round 2 still invalid -> hits 2-round cap -> PENDING (MEDIUM)
+        r2 = await run_verification_workflow(
+            {
+                "mode": "clarify",
+                "ticket_id": tid_cap,
+                "vendor_id": "VND-CAP-06",
+                "files": {},
+                "clarification_payload": {
+                    "field_updates": {"tax_id": "BAD3", "bank_code": "BADIFSC3"},
+                    "explanation": "",
+                    "skip": False,
+                },
+            },
+            emit=cap_2rnd,
+            db=fake_db,
+        )
+        assert r2["routing_outcome"] == "PENDING"
+        assert r2["risk_level"] == "MEDIUM"
+
+
+async def test_fastapi_endpoints_with_asgi():
+    fake_db = FakeDB()
+    with (
+        patch.object(main_module, "db_client", fake_db),
+        patch("agent.db_client", fake_db),
+        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key-for-asgi"}),
+        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch(
+            "agent.cross_verify_fields",
+            return_value={
+                "overall_classification": "SOFT_VARIATION",
+                "comparisons": [
+                    {
+                        "field": "legal_name",
+                        "submitted_value": "CloudSpark",
+                        "extracted_value": "CloudSpark Technologies Pvt Ltd",
+                        "classification": "SOFT_VARIATION",
+                        "reason": "DBA variation.",
+                    }
+                ],
+                "summary": "DBA soft variation.",
+            },
+        ),
+        patch("agent.draft_vendor_email", return_value="Subject: Pending\n\nReviewing."),
+    ):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=main_module.app), base_url="http://test"
+        ) as client:
+            # 1. Health
+            h = await client.get("/health")
+            assert h.status_code == 200
+            assert h.json()["status"] == "ok"
+
+            # 2. New vendor session
+            s1 = await client.post("/api/vendor/session", json={"vendor_id": "VND-API-01"})
+            assert s1.status_code == 200
+            assert s1.json()["resumed"] is False
+
+            # 3. Invalid MIME type rejected (400)
+            bad_sub = await client.post(
+                "/api/vendor/submit",
+                data={
+                    "vendor_id": "VND-API-01",
+                    "legal_name": "CloudSpark",
+                    "country": "India",
+                    "tax_id": "29AAACC5519R1Z8",
+                    "bank_account": "771829304857",
+                    "bank_code": "KKBK0000421",
+                },
+                files={
+                    "tax_cert": ("tax.exe", b"MZ", "application/x-msdownload"),
+                    "bank_proof": ("bank.pdf", b"%PDF", "application/pdf"),
+                    "compliance_doc": ("iso.pdf", b"%PDF", "application/pdf"),
+                },
+            )
+            assert bad_sub.status_code == 400
+
+            # 4. Valid SSE submit -> clarification_needed
+            sub = await client.post(
+                "/api/vendor/submit",
+                data={
+                    "vendor_id": "VND-API-01",
+                    "legal_name": "CloudSpark",
+                    "country": "India",
+                    "tax_id": "29AAACC5519R1Z8",
+                    "bank_account": "771829304857",
+                    "bank_code": "KKBK0000421",
+                },
+                files={
+                    "tax_cert": ("tax.pdf", b"%PDF", "application/pdf"),
+                    "bank_proof": ("bank.pdf", b"%PDF", "application/pdf"),
+                    "compliance_doc": ("iso.pdf", b"%PDF", "application/pdf"),
+                },
+            )
+            assert sub.status_code == 200
+            assert "event: clarification_needed" in sub.text
+
+            # 5. Resume session now finds PENDING ticket
+            s2 = await client.post("/api/vendor/session", json={"vendor_id": "VND-API-01"})
+            assert s2.status_code == 200
+            assert s2.json()["resumed"] is True
+            tid = s2.json()["ticket"]["id"]
+
+            # 6. Clarify endpoint with invalid JSON -> 400
+            bad_cl = await client.post(
+                "/api/vendor/clarify",
+                data={"ticket_id": tid, "vendor_id": "VND-API-01", "field_updates": "{not-json"},
+            )
+            assert bad_cl.status_code == 400
+
+            # 7. Clarify endpoint skip=true -> SSE ticket_generated (PENDING)
+            cl = await client.post(
+                "/api/vendor/clarify",
+                data={"ticket_id": tid, "vendor_id": "VND-API-01", "skip": "true"},
+            )
+            assert cl.status_code == 200
+            assert "event: ticket_generated" in cl.text
+
+            # 8. List & filter tickets
+            lst = await client.get("/api/tickets?status=PENDING&risk_level=LOW")
+            assert lst.status_code == 200
+            assert len(lst.json()["tickets"]) == 1
+
+            # 9. Get ticket detail
+            det = await client.get(f"/api/tickets/{tid}")
+            assert det.status_code == 200
+            assert len(det.json()["chat_messages"]) >= 2
+            assert len(det.json()["audit_logs"]) >= 7
+
+            # 10. Override requires mandatory reason (>=3 non-whitespace chars)
+            bad_ov_short = await client.post(
+                f"/api/tickets/{tid}/override",
+                json={"new_status": "APPROVED", "override_reason": "ok"},
+            )
+            assert bad_ov_short.status_code == 422
+
+            bad_ov_blank = await client.post(
+                f"/api/tickets/{tid}/override",
+                json={"new_status": "APPROVED", "override_reason": "   "},
+            )
+            assert bad_ov_blank.status_code == 400
+
+            ov = await client.post(
+                f"/api/tickets/{tid}/override",
+                json={
+                    "new_status": "APPROVED",
+                    "override_reason": "Verified CloudSpark DBA on GST certificate.",
+                },
+            )
+            assert ov.status_code == 200
+            assert ov.json()["ticket"]["status"] == "APPROVED"
+            assert ov.json()["audit_log"]["actor"] == "human_reviewer"
+            assert ov.json()["audit_log"]["action"] == "override"
+
+    # 11. Graceful error handling when GEMINI_API_KEY is missing on /api/vendor/submit
+    with (
+        patch.object(main_module, "db_client", fake_db),
+        patch.dict("os.environ", {"GEMINI_API_KEY": ""}),
+    ):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=main_module.app), base_url="http://test"
+        ) as client:
+            err_sub = await client.post(
+                "/api/vendor/submit",
+                data={
+                    "vendor_id": "VND-NOKEY",
+                    "legal_name": "NovaGrid Systems Pvt Ltd",
+                    "country": "India",
+                    "tax_id": "29AABCN4821K1Z9",
+                    "bank_account": "50200048192034",
+                    "bank_code": "HDFC0001234",
+                },
+                files={
+                    "tax_cert": ("tax.pdf", b"%PDF", "application/pdf"),
+                    "bank_proof": ("bank.pdf", b"%PDF", "application/pdf"),
+                    "compliance_doc": ("iso.pdf", b"%PDF", "application/pdf"),
+                },
+            )
+            assert err_sub.status_code == 200
+            assert "event: error" in err_sub.text
+            assert "CONFIG_ERROR" in err_sub.text
+
+
+async def run_all_async():
+    await test_langgraph_all_scenarios()
+    await test_fastapi_endpoints_with_asgi()
+
+
+if __name__ == "__main__":
+    test_validate_jurisdiction_india()
+    test_validate_jurisdiction_us()
+    test_check_document_expiry()
+    test_check_duplicates_watchlist()
+    asyncio.run(run_all_async())
+    print("ALL BACKEND TESTS PASSED")
