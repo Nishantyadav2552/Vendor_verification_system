@@ -1,6 +1,8 @@
 import json
+import logging
 import os
 import re
+import time
 from datetime import date, datetime
 from typing import Any, Optional
 
@@ -16,6 +18,11 @@ from schemas import (
 )
 
 load_dotenv()
+
+logger = logging.getLogger("veriflow.gemini")
+
+DEFAULT_PRIMARY_MODEL = "gemini-4-hydrogen"
+DEFAULT_FALLBACK_MODEL = "gemini-2.5-flash"
 
 # India GSTIN: 2-digit state code + 10-char PAN + 1 entity + Z + 1 checksum
 INDIA_GSTIN_REGEX = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
@@ -33,8 +40,97 @@ def _get_gemini_client() -> tuple[genai.Client, str]:
         raise ConfigurationError(
             "GEMINI_API_KEY is not configured. Set GEMINI_API_KEY in backend/.env."
         )
-    model_name = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"
+    model_name = os.getenv("GEMINI_MODEL", DEFAULT_PRIMARY_MODEL).strip() or DEFAULT_PRIMARY_MODEL
     return genai.Client(api_key=api_key), model_name
+
+
+def _is_transient_gemini_error(exc: Exception) -> bool:
+    msg = str(exc).upper()
+    transient_markers = (
+        "503",
+        "UNAVAILABLE",
+        "429",
+        "RESOURCE_EXHAUSTED",
+        "OVERLOADED",
+        "HIGH DEMAND",
+        "RATE LIMIT",
+        "TIMED OUT",
+        "TIMEOUT",
+        "CONNECTION",
+    )
+    return any(marker in msg for marker in transient_markers)
+
+
+def call_gemini_with_retry(
+    client: genai.Client,
+    model_name: str,
+    contents: list[Any],
+    config: types.GenerateContentConfig,
+    max_retries: int = 3,
+    fallback_model: Optional[str] = None,
+):
+    """
+    Call Gemini generate_content with exponential backoff (1s, 2s, 4s) on 503 UNAVAILABLE
+    or 429 RESOURCE_EXHAUSTED errors. Automatically falls back to a secondary fast model
+    (default: gemini-2.5-flash) if the primary model remains unavailable after retries.
+    """
+    backoff_schedule = [1.0 * (2 ** idx) for idx in range(max_retries)]  # 1s, 2s, 4s
+    resolved_fallback = (
+        fallback_model
+        if fallback_model is not None
+        else os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip()
+    )
+
+    last_exc: Optional[Exception] = None
+    # Attempt 0 (initial) + up to max_retries (3 retries -> 4 total calls on primary)
+    for retry_idx in range(max_retries + 1):
+        try:
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            last_exc = exc
+            if not _is_transient_gemini_error(exc):
+                raise
+            if retry_idx < max_retries:
+                delay = backoff_schedule[retry_idx]
+                msg = (
+                    f"[Gemini Retry] {model_name} hit transient error ({exc}). "
+                    f"Retrying in {delay:.0f}s (retry {retry_idx + 1}/{max_retries})..."
+                )
+                logger.warning(msg)
+                print(msg, flush=True)
+                time.sleep(delay)
+
+    # Primary exhausted retries — fall back to secondary fast model if configured & distinct
+    if resolved_fallback and resolved_fallback != model_name:
+        fallback_msg = (
+            f"[Gemini Fallback] Primary model '{model_name}' failed after {max_retries} retries "
+            f"({last_exc}). Falling back to secondary model '{resolved_fallback}'."
+        )
+        logger.warning(fallback_msg)
+        print(fallback_msg, flush=True)
+        try:
+            return client.models.generate_content(
+                model=resolved_fallback,
+                contents=contents,
+                config=config,
+            )
+        except Exception as fb_exc:
+            last_exc = fb_exc
+
+    if last_exc and _is_transient_gemini_error(last_exc):
+        raise RuntimeError(
+            f"Gemini models ('{model_name}'"
+            + (f" and fallback '{resolved_fallback}'" if resolved_fallback else "")
+            + f") are temporarily experiencing high demand (503/429) after {max_retries} retries. "
+            f"Please wait a few seconds and click Edit & Retry."
+        ) from last_exc
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("Gemini request failed unexpectedly.")
 
 
 # ---------------------------------------------------------------------------
@@ -280,8 +376,9 @@ Tasks:
 4. Provide a confidence score between 0.0 and 1.0 and concise notes summarizing what the document is.
 """.strip()
 
-    response = client.models.generate_content(
-        model=model_name,
+    response = call_gemini_with_retry(
+        client,
+        model_name,
         contents=[
             types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
             prompt,
@@ -349,8 +446,9 @@ Set overall_classification to:
 - Else EXACT_MATCH.
 """.strip()
 
-    response = client.models.generate_content(
-        model=model_name,
+    response = call_gemini_with_retry(
+        client,
+        model_name,
         contents=[prompt],
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -390,8 +488,9 @@ Rules:
 - Keep the email concise, well-formatted, and free of internal system jargon or unverified claims.
 """.strip()
 
-    response = client.models.generate_content(
-        model=model_name,
+    response = call_gemini_with_retry(
+        client,
+        model_name,
         contents=[prompt],
         config=types.GenerateContentConfig(
             response_mime_type="application/json",

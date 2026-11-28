@@ -13,6 +13,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 from agent import run_verification_workflow  # noqa: E402
 import main as main_module  # noqa: E402
 from tools import (  # noqa: E402
+    call_gemini_with_retry,
     check_document_expiry,
     check_duplicates_watchlist,
     validate_jurisdiction_format,
@@ -223,6 +224,68 @@ def test_check_duplicates_watchlist():
     dup = check_duplicates_watchlist("Other Corp", "29AABCN4821K1Z9", "999988887777", db=fake_db)
     assert dup["passed"] is False
     assert dup["duplicate_hit"] is True
+
+
+def test_gemini_retry_on_503():
+    class FakeModels:
+        def __init__(self, fail_models):
+            self.calls = 0
+            self.fail_models = fail_models
+            self.models_seen = []
+            self.primary_calls = 0
+
+        def generate_content(self, model, contents, config):
+            self.calls += 1
+            self.models_seen.append(model)
+            if model == "gemini-4-hydrogen":
+                self.primary_calls += 1
+                if self.primary_calls <= self.fail_models.get("primary", 0):
+                    raise RuntimeError("503 UNAVAILABLE. This model is currently experiencing high demand.")
+            elif self.fail_models.get("fallback", False):
+                raise RuntimeError("429 RESOURCE_EXHAUSTED.")
+            return {"ok": True, "model": model}
+
+    class FakeClient:
+        def __init__(self, fail_models):
+            self.models = FakeModels(fail_models)
+
+    sleep_delays = []
+
+    with patch("tools.time.sleep", side_effect=lambda d: sleep_delays.append(d)):
+        # 1. Recovers on primary after 2 retries (delays 1s, 2s)
+        c1 = FakeClient({"primary": 2})
+        res = call_gemini_with_retry(c1, "gemini-4-hydrogen", ["hi"], None, max_retries=3)
+        assert res == {"ok": True, "model": "gemini-4-hydrogen"}
+        assert c1.models.calls == 3
+        assert sleep_delays == [1.0, 2.0]
+
+        # 2. Exhausts 3 retries (1s, 2s, 4s) on primary and falls back to gemini-2.5-flash
+        sleep_delays.clear()
+        c2 = FakeClient({"primary": 10, "fallback": False})
+        res_fb = call_gemini_with_retry(
+            c2, "gemini-4-hydrogen", ["hi"], None, max_retries=3, fallback_model="gemini-2.5-flash"
+        )
+        assert res_fb == {"ok": True, "model": "gemini-2.5-flash"}
+        assert sleep_delays == [1.0, 2.0, 4.0]
+        assert c2.models.models_seen == [
+            "gemini-4-hydrogen",
+            "gemini-4-hydrogen",
+            "gemini-4-hydrogen",
+            "gemini-4-hydrogen",
+            "gemini-2.5-flash",
+        ]
+
+        # 3. Both primary and fallback fail -> clean RuntimeError
+        sleep_delays.clear()
+        c3 = FakeClient({"primary": 10, "fallback": True})
+        try:
+            call_gemini_with_retry(
+                c3, "gemini-4-hydrogen", ["hi"], None, max_retries=3, fallback_model="gemini-2.5-flash"
+            )
+            assert False, "Expected RuntimeError after exhausting retries and fallback"
+        except RuntimeError as exc:
+            assert "503/429" in str(exc)
+            assert "Edit & Retry" in str(exc)
 
 
 async def test_langgraph_all_scenarios():
@@ -792,5 +855,6 @@ if __name__ == "__main__":
     test_validate_jurisdiction_us()
     test_check_document_expiry()
     test_check_duplicates_watchlist()
+    test_gemini_retry_on_503()
     asyncio.run(run_all_async())
     print("ALL BACKEND TESTS PASSED")

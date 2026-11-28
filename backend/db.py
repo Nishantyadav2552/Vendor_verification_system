@@ -66,7 +66,7 @@ class DatabaseClient:
             client.table("tickets")
             .select("*")
             .eq("vendor_id", vendor_id)
-            .in_("status", ["PENDING", "IN_PROGRESS"])
+            .eq("status", "PENDING")
             .order("created_at", desc=True)
             .limit(1)
             .execute()

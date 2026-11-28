@@ -537,13 +537,17 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             )
             return result
 
-        # 1-3: Parse & classify uploaded docs (can run sequentially or parallel; sequential keeps SSE stepper crisp)
+        # 1-3: Parse & classify uploaded docs sequentially with a 0.5s stagger
+        # to reduce burst rate-limit and 503 spikes on Gemini
+        parsed_any_doc = False
         for slot, tool_id in [
             ("tax_cert", "parse_tax_cert"),
             ("bank_proof", "parse_bank_proof"),
             ("compliance_doc", "parse_compliance_doc"),
         ]:
             if tool_id in affected and slot in files:
+                if parsed_any_doc:
+                    await asyncio.sleep(0.5)
                 f = files[slot]
                 res = await _run_and_emit(
                     tool_id,
@@ -558,6 +562,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                     ),
                 )
                 extracted_data[slot] = res
+                parsed_any_doc = True
 
         # 4: Deterministic jurisdiction format validation
         if "validate_jurisdiction_format" in affected:
