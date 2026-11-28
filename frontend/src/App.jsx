@@ -7,7 +7,7 @@ import ReviewerDashboard from './components/ReviewerDashboard'
 export default function App() {
   return (
     <BrowserRouter>
-      <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-slate-100/70">
+      <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[#F8F9FA] text-[#111827]">
         <Navbar />
         <main className="flex-1 min-h-0 lg:overflow-hidden">
           <Routes>

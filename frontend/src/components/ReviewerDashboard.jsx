@@ -3,10 +3,8 @@ import { Link } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowRight,
-  Bot,
   Check,
   CheckCircle2,
-  Clock,
   Copy,
   FileSearch,
   Filter,
@@ -15,8 +13,6 @@ import {
   Maximize2,
   RefreshCw,
   Search,
-  ShieldAlert,
-  ShieldCheck,
   UserCheck,
   X,
   XCircle,
@@ -154,7 +150,7 @@ export default function ReviewerDashboard() {
   const [overrideError, setOverrideError] = useState('')
   const [overrideBusy, setOverrideBusy] = useState(false)
   const [copiedEmail, setCopiedEmail] = useState(false)
-  const [inspectorTab, setInspectorTab] = useState('comparison') // comparison | trace | email
+  const [inspectorTab, setInspectorTab] = useState('comparison')
 
   const loadTicketDetail = useCallback(async (ticketId, openOverlay = false) => {
     setSelectedTicketId(ticketId)
@@ -257,16 +253,16 @@ export default function ReviewerDashboard() {
   const renderInspectorBody = (compact = false) => {
     if (detailLoading) {
       return (
-        <div className="flex flex-1 flex-col items-center justify-center py-12 text-slate-500">
-          <Loader2 className="h-5 w-5 animate-spin text-indigo-600 mb-2" />
-          <p className="text-xs">Loading audit logs & extraction comparison...</p>
+        <div className="flex flex-1 flex-col items-center justify-center py-12 text-[#6B7280]">
+          <Loader2 className="h-5 w-5 animate-spin text-[#111827] mb-2" />
+          <p className="text-xs">Loading audit logs &amp; comparison...</p>
         </div>
       )
     }
 
     if (detailError) {
       return (
-        <div className="m-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+        <div className="m-4 rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
           {detailError}
         </div>
       )
@@ -275,20 +271,20 @@ export default function ReviewerDashboard() {
     if (!detailData?.ticket) {
       return (
         <div className="flex flex-1 flex-col items-center justify-center p-6 text-center space-y-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
+          <div className="flex h-10 w-10 items-center justify-center rounded-md border border-[#E5E7EB] bg-[#F8F9FA] text-[#6B7280]">
             <FileSearch className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-sm font-bold text-slate-800">No Ticket Selected</p>
-            <p className="text-xs text-slate-500 mt-1 max-w-xs">
-              Select a ticket from the queue on the left—or submit a demo scenario in the Vendor Portal—to inspect comparisons, reasoning, and override controls.
+            <p className="text-sm font-semibold text-[#111827]">No Ticket Selected</p>
+            <p className="text-xs text-[#6B7280] mt-1 max-w-xs">
+              Select a ticket from the queue—or submit a test scenario in the Vendor Portal—to inspect comparisons and audit controls.
             </p>
           </div>
           <Link
             to="/vendor"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1F2937]"
           >
-            Go to Vendor Portal
+            Open Vendor Portal
             <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
@@ -300,20 +296,20 @@ export default function ReviewerDashboard() {
     return (
       <div className="flex flex-1 min-h-0 flex-col">
         {/* Inspector Tabs */}
-        <div className="shrink-0 flex items-center gap-1 border-b border-slate-100 bg-slate-50/70 px-4 py-2">
+        <div className="shrink-0 flex items-center gap-1 border-b border-[#E5E7EB] bg-[#F8F9FA] px-4 py-2">
           {[
-            { id: 'comparison', label: 'Field Comparison' },
-            { id: 'trace', label: `Reasoning & Audit (${detailData.audit_logs?.length || 0})` },
-            { id: 'email', label: 'Email Draft' },
+            { id: 'comparison', label: 'Submitted vs. Extracted' },
+            { id: 'trace', label: `Audit Trace (${detailData.audit_logs?.length || 0})` },
+            { id: 'email', label: 'Notice Draft' },
           ].map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setInspectorTab(tab.id)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 inspectorTab === tab.id
-                  ? 'bg-white text-slate-900 shadow-sm border border-slate-200'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-[#111827] shadow-xs border border-[#E5E7EB]'
+                  : 'text-[#6B7280] hover:text-[#111827] border border-transparent'
               }`}
             >
               {tab.label}
@@ -324,48 +320,48 @@ export default function ReviewerDashboard() {
         {/* Scrollable Tab Content */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
           {inspectorTab === 'comparison' && (
-            <div className="overflow-hidden rounded-xl border border-slate-200">
-              <table className="min-w-full divide-y divide-slate-200 text-xs">
-                <thead className="bg-slate-50 text-slate-500 font-semibold">
+            <div className="overflow-hidden rounded-md border border-[#E5E7EB]">
+              <table className="min-w-full divide-y divide-[#E5E7EB] text-xs">
+                <thead className="bg-[#F8F9FA] text-[#6B7280] font-medium">
                   <tr>
                     <th className="px-3 py-2 text-left">Field</th>
                     <th className="px-3 py-2 text-left">Submitted</th>
                     <th className="px-3 py-2 text-left">Extracted</th>
-                    <th className="px-3 py-2 text-left">Status</th>
+                    <th className="px-3 py-2 text-left">Match</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-[#E5E7EB] bg-white">
                   {comparisonRows.map((row) => {
-                    const rowBg =
+                    const cellTint =
                       row.classification === 'HARD_CONFLICT'
-                        ? 'bg-rose-50/70'
+                        ? 'bg-rose-50/60'
                         : row.classification === 'SOFT_VARIATION'
-                        ? 'bg-amber-50/70'
-                        : 'bg-white'
+                        ? 'bg-amber-50/50'
+                        : ''
                     const badgeCls =
                       row.classification === 'HARD_CONFLICT'
-                        ? 'bg-rose-100 text-rose-800 border-rose-200'
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
                         : row.classification === 'SOFT_VARIATION'
-                        ? 'bg-amber-100 text-amber-800 border-amber-200'
-                        : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
 
                     return (
-                      <tr key={row.label} className={rowBg}>
-                        <td className="px-3 py-2 font-semibold text-slate-800">{row.label}</td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-slate-700 break-all">
+                      <tr key={row.label} className={cellTint}>
+                        <td className="px-3 py-2 font-medium text-[#111827]">{row.label}</td>
+                        <td className="px-3 py-2 font-mono text-[11px] text-[#6B7280] break-all">
                           {row.submitted}
                         </td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-slate-900 break-all">
+                        <td className="px-3 py-2 font-mono text-[11px] text-[#111827] break-all">
                           {row.extracted}
                         </td>
                         <td className="px-3 py-2">
                           <span
-                            className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeCls}`}
+                            className={`inline-block rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium ${badgeCls}`}
                           >
                             {row.classification}
                           </span>
                           {!compact && row.reason && (
-                            <p className="mt-1 text-[11px] text-slate-600">{row.reason}</p>
+                            <p className="mt-1 text-[11px] text-[#6B7280]">{row.reason}</p>
                           )}
                         </td>
                       </tr>
@@ -380,45 +376,42 @@ export default function ReviewerDashboard() {
             <div className="space-y-3">
               {t.agent_reasoning && (
                 <div>
-                  <p className="flex items-center gap-1.5 text-xs font-bold text-slate-800 mb-1.5">
-                    <Bot className="h-3.5 w-3.5 text-indigo-600" />
-                    Agent Reasoning Summary
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1.5">
+                    Evaluation Summary
                   </p>
-                  <pre className="whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-3 font-sans text-xs text-slate-700 leading-relaxed">
+                  <pre className="whitespace-pre-wrap rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3 font-sans text-xs text-[#111827] leading-relaxed">
                     {t.agent_reasoning}
                   </pre>
                 </div>
               )}
 
               <div>
-                <p className="flex items-center gap-1.5 text-xs font-bold text-slate-800 mb-1.5">
-                  <History className="h-3.5 w-3.5 text-slate-500" />
-                  Audit Log History ({detailData.audit_logs?.length || 0})
+                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1.5">
+                  <History className="h-3.5 w-3.5" />
+                  Audit Log ({detailData.audit_logs?.length || 0})
                 </p>
-                <div className="space-y-1.5">
+                <div className="divide-y divide-[#E5E7EB] rounded-md border border-[#E5E7EB] bg-white">
                   {(detailData.audit_logs || []).map((log) => (
                     <div
                       key={log.id}
-                      className={`rounded-lg border p-2.5 text-xs ${
-                        log.actor === 'human_reviewer'
-                          ? 'border-indigo-200 bg-indigo-50/60'
-                          : 'border-slate-100 bg-slate-50'
+                      className={`p-2.5 text-xs ${
+                        log.actor === 'human_reviewer' ? 'bg-gray-50' : 'bg-white'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-800">
-                          [{log.actor}] {log.action}
-                          {log.details?.tool ? ` — ${log.details.label || log.details.tool}` : ''}
+                        <span className="font-mono text-[11px] font-semibold text-[#111827]">
+                          {log.actor}.{log.action}
+                          {log.details?.tool ? `(${log.details.tool})` : ''}
                         </span>
-                        <span className="text-[10px] text-slate-400">
+                        <span className="font-mono text-[10px] tabular-nums text-[#6B7280]">
                           {formatDate(log.created_at)}
                         </span>
                       </div>
                       {log.details?.summary && (
-                        <p className="mt-1 text-[11px] text-slate-600">{log.details.summary}</p>
+                        <p className="mt-1 text-[11px] text-[#6B7280]">{log.details.summary}</p>
                       )}
                       {log.override_reason && (
-                        <p className="mt-1 text-[11px] font-medium text-indigo-900">
+                        <p className="mt-1 text-[11px] font-medium text-[#111827]">
                           Override ({log.details?.previous_status} → {log.details?.new_status}):{' '}
                           &ldquo;{log.override_reason}&rdquo;
                         </p>
@@ -433,8 +426,8 @@ export default function ReviewerDashboard() {
           {inspectorTab === 'email' && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800">
-                  Vendor Action Notice / Email Draft
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                  Vendor Action Notice
                 </span>
                 {t.vendor_email_draft && (
                   <button
@@ -444,55 +437,55 @@ export default function ReviewerDashboard() {
                       setCopiedEmail(true)
                       setTimeout(() => setCopiedEmail(false), 2000)
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-gray-50"
                   >
                     {copiedEmail ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <Check className="h-3.5 w-3.5 text-emerald-700" />
                         Copied
                       </>
                     ) : (
                       <>
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy className="h-3.5 w-3.5 text-[#6B7280]" />
                         Copy
                       </>
                     )}
                   </button>
                 )}
               </div>
-              <pre className="whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-3 font-sans text-xs text-slate-700 leading-relaxed">
+              <pre className="whitespace-pre-wrap rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3 font-sans text-xs text-[#111827] leading-relaxed">
                 {t.vendor_email_draft || 'No email notice drafted for this ticket yet.'}
               </pre>
             </div>
           )}
         </div>
 
-        {/* Pinned Audited Human Override Footer */}
-        <div className="shrink-0 border-t border-slate-200 bg-slate-50/80 p-3.5 space-y-2">
+        {/* Anchored Human Override Panel */}
+        <div className="shrink-0 border-t border-[#E5E7EB] bg-white p-3.5 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-              <UserCheck className="h-3.5 w-3.5 text-indigo-600" />
-              Audited Human Override
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+              <UserCheck className="h-3.5 w-3.5 text-[#6B7280]" />
+              Human Override
             </span>
-            <span className="text-[11px] text-slate-500">Mandatory reason logged</span>
+            <span className="text-[11px] text-[#6B7280]">Written to audit_logs</span>
           </div>
 
           <textarea
             rows={2}
             value={overrideReason}
             onChange={(e) => setOverrideReason(e.target.value)}
-            placeholder="Mandatory audit justification (e.g., Confirmed CloudSpark DBA on GST REG-06)..."
-            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+            placeholder="Mandatory audit justification (e.g., Confirmed DBA name on GST certificate)..."
+            className="w-full rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-1.5 text-xs text-[#111827] focus:border-[#111827] focus:bg-white focus:outline-none"
           />
 
-          {overrideError && <p className="text-[11px] font-semibold text-rose-600">{overrideError}</p>}
+          {overrideError && <p className="text-[11px] font-medium text-rose-600">{overrideError}</p>}
 
           <div className="flex gap-2">
             <button
               type="button"
               disabled={overrideBusy}
               onClick={() => handleOverride('APPROVED')}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-[#111827] px-3 py-2 text-xs font-medium text-white hover:bg-[#1F2937] disabled:opacity-60"
             >
               {overrideBusy ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -505,7 +498,7 @@ export default function ReviewerDashboard() {
               type="button"
               disabled={overrideBusy}
               onClick={() => handleOverride('REJECTED')}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-700 disabled:opacity-60"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-60"
             >
               {overrideBusy ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -522,87 +515,48 @@ export default function ReviewerDashboard() {
 
   return (
     <div className="flex h-full w-full flex-col gap-3 px-4 py-3 sm:px-6 lg:overflow-hidden">
-      {/* Compact Header + KPI Summary Strip */}
-      <div className="shrink-0 grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <div className="col-span-2 lg:col-span-1 flex flex-col justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-          <div>
-            <h1 className="text-sm font-bold text-slate-900">Compliance Queue</h1>
-            <p className="text-[11px] text-slate-500">Review & audited overrides</p>
-          </div>
-          <button
-            type="button"
-            onClick={fetchTickets}
-            className="mt-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-          >
-            <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
+      {/* 4 Flat White KPI Metric Cards */}
+      <div className="shrink-0 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-lg border border-[#E5E7EB] bg-white px-4 py-3 shadow-xs">
+          <p className="text-xs uppercase tracking-wider text-[#6B7280]">Total Tickets</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-[#111827]">{kpis.total}</p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Total Tickets
-            </span>
-            <FileSearch className="h-4 w-4 text-slate-400" />
-          </div>
-          <p className="mt-1 text-2xl font-bold text-slate-900">{kpis.total}</p>
-          <p className="text-[11px] text-slate-400">All onboardings</p>
+        <div className="rounded-lg border border-[#E5E7EB] bg-white px-4 py-3 shadow-xs">
+          <p className="text-xs uppercase tracking-wider text-[#6B7280]">Auto-Approved</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-[#111827]">{kpis.approved}</p>
         </div>
 
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 px-4 py-3 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
-              Approved
-            </span>
-            <ShieldCheck className="h-4 w-4 text-emerald-600" />
-          </div>
-          <p className="mt-1 text-2xl font-bold text-emerald-900">{kpis.approved}</p>
-          <p className="text-[11px] text-emerald-700">Auto or reviewer cleared</p>
+        <div className="rounded-lg border border-[#E5E7EB] bg-white px-4 py-3 shadow-xs">
+          <p className="text-xs uppercase tracking-wider text-[#6B7280]">Pending Review</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-[#111827]">{kpis.pending}</p>
         </div>
 
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/40 px-4 py-3 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-700">
-              Pending Review
-            </span>
-            <Clock className="h-4 w-4 text-amber-600" />
-          </div>
-          <p className="mt-1 text-2xl font-bold text-amber-900">{kpis.pending}</p>
-          <p className="text-[11px] text-amber-700">Requires human sign-off</p>
-        </div>
-
-        <div className="rounded-2xl border border-rose-200 bg-rose-50/40 px-4 py-3 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-700">
-              Rejected
-            </span>
-            <ShieldAlert className="h-4 w-4 text-rose-600" />
-          </div>
-          <p className="mt-1 text-2xl font-bold text-rose-900">{kpis.rejected}</p>
-          <p className="text-[11px] text-rose-700">Hard fraud / watchlist</p>
+        <div className="rounded-lg border border-[#E5E7EB] bg-white px-4 py-3 shadow-xs">
+          <p className="text-xs uppercase tracking-wider text-[#6B7280]">Rejected</p>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-[#111827]">{kpis.rejected}</p>
         </div>
       </div>
 
-      {/* Filters & Search */}
-      <div className="shrink-0 flex flex-col gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+      {/* Filters & Search Bar */}
+      <div className="shrink-0 flex flex-col gap-2.5 rounded-lg border border-[#E5E7EB] bg-white px-4 py-2.5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1 max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-[#6B7280]" />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search Ticket Code, Vendor ID, or Legal Name..."
-            className="w-full rounded-xl border border-slate-300 pl-8 pr-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+            placeholder="Filter by Ticket Code, Vendor ID, or Legal Name..."
+            className="w-full rounded-md border border-[#E5E7EB] pl-8 pr-3 py-1.5 text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Filter className="h-3.5 w-3.5 text-slate-400" />
+          <Filter className="h-3.5 w-3.5 text-[#6B7280]" />
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+            className="rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] focus:border-[#111827] focus:outline-none"
           >
             <option value="ALL">All Statuses</option>
             <option value="PENDING">Pending Review</option>
@@ -614,18 +568,27 @@ export default function ReviewerDashboard() {
           <select
             value={riskFilter}
             onChange={(e) => setRiskFilter(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+            className="rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] focus:border-[#111827] focus:outline-none"
           >
             <option value="ALL">All Risk Levels</option>
             <option value="HIGH">High Risk</option>
             <option value="MEDIUM">Medium Risk</option>
             <option value="LOW">Low Risk</option>
           </select>
+
+          <button
+            type="button"
+            onClick={fetchTickets}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] hover:bg-gray-50"
+          >
+            <RefreshCw className={`h-3 w-3 text-[#6B7280] ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
         </div>
       </div>
 
       {error && (
-        <div className="shrink-0 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+        <div className="shrink-0 flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
           <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
           <span>{error}</span>
         </div>
@@ -633,34 +596,34 @@ export default function ReviewerDashboard() {
 
       {/* Master-Detail Split Workspace */}
       <div className="flex-1 min-h-0 grid grid-cols-1 gap-4 xl:grid-cols-12">
-        {/* Left: Scrollable Tickets Table */}
-        <div className="xl:col-span-7 flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {/* Left: Scannable Enterprise Tickets Table */}
+        <div className="xl:col-span-7 flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[#E5E7EB] bg-white shadow-xs">
           <div className="flex-1 min-h-0 overflow-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-              <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 shadow-xs">
+            <table className="min-w-full divide-y divide-[#E5E7EB] text-left text-sm">
+              <thead className="sticky top-0 z-10 bg-[#F8F9FA] text-xs font-medium uppercase tracking-wider text-[#6B7280] border-b border-[#E5E7EB]">
                 <tr>
-                  <th className="px-4 py-3">Ticket Code</th>
-                  <th className="px-4 py-3">Vendor ID</th>
-                  <th className="px-4 py-3">Legal Name</th>
-                  <th className="px-4 py-3">Country</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Risk</th>
-                  <th className="px-4 py-3">Created</th>
+                  <th className="px-4 py-2.5">Ticket</th>
+                  <th className="px-4 py-2.5">Vendor ID</th>
+                  <th className="px-4 py-2.5">Legal Name</th>
+                  <th className="px-4 py-2.5">Country</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5">Risk</th>
+                  <th className="px-4 py-2.5">Created</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
+              <tbody className="divide-y divide-[#E5E7EB] bg-white">
                 {loading ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-slate-500">
-                      <Loader2 className="mx-auto h-5 w-5 animate-spin text-indigo-600 mb-2" />
+                    <td colSpan={7} className="px-4 py-12 text-center text-xs text-[#6B7280]">
+                      <Loader2 className="mx-auto h-5 w-5 animate-spin text-[#111827] mb-2" />
                       Loading verification tickets...
                     </td>
                   </tr>
                 ) : filteredTickets.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-slate-500">
-                      <p className="font-semibold text-slate-700">No verification tickets found</p>
-                      <p className="mt-1 text-xs text-slate-400">
+                    <td colSpan={7} className="px-4 py-12 text-center text-xs text-[#6B7280]">
+                      <p className="font-semibold text-[#111827]">No verification tickets found</p>
+                      <p className="mt-1">
                         Submit a demo scenario in the Vendor Portal to populate the queue.
                       </p>
                     </td>
@@ -670,25 +633,29 @@ export default function ReviewerDashboard() {
                     <tr
                       key={t.id}
                       onClick={() => loadTicketDetail(t.id, window.innerWidth < 1280)}
-                      className={`cursor-pointer transition hover:bg-indigo-50/40 ${
-                        selectedTicketId === t.id ? 'bg-indigo-50/70' : ''
+                      className={`cursor-pointer transition-colors hover:bg-gray-50 ${
+                        selectedTicketId === t.id ? 'bg-gray-50' : ''
                       }`}
                     >
-                      <td className="px-4 py-2.5 font-mono font-bold text-indigo-700">
+                      <td className="px-4 py-2.5 font-mono text-xs font-semibold text-[#111827]">
                         {t.ticket_code}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-slate-700">{t.vendor_id}</td>
-                      <td className="px-4 py-2.5 font-semibold text-slate-900">
+                      <td className="px-4 py-2.5 font-mono text-xs text-[#6B7280]">{t.vendor_id}</td>
+                      <td className="px-4 py-2.5 text-sm font-medium text-[#111827]">
                         {t.submitted_data?.legal_name || '—'}
                       </td>
-                      <td className="px-4 py-2.5 text-slate-600">{t.submitted_data?.country || '—'}</td>
+                      <td className="px-4 py-2.5 text-xs text-[#6B7280]">
+                        {t.submitted_data?.country || '—'}
+                      </td>
                       <td className="px-4 py-2.5">
                         <StatusBadge status={t.status} />
                       </td>
                       <td className="px-4 py-2.5">
                         <RiskBadge riskLevel={t.risk_level} />
                       </td>
-                      <td className="px-4 py-2.5 text-slate-500">{formatDate(t.created_at)}</td>
+                      <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-[#6B7280]">
+                        {formatDate(t.created_at)}
+                      </td>
                     </tr>
                   ))
                 )}
@@ -697,12 +664,12 @@ export default function ReviewerDashboard() {
           </div>
         </div>
 
-        {/* Right: Persistent Live Inspection Panel (xl+) */}
-        <aside className="hidden xl:flex xl:col-span-5 h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="shrink-0 flex items-center justify-between border-b border-slate-200 px-4 py-2.5">
+        {/* Right: Persistent Live Inspection Panel */}
+        <aside className="hidden xl:flex xl:col-span-5 h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[#E5E7EB] bg-white shadow-xs">
+          <div className="shrink-0 flex items-center justify-between border-b border-[#E5E7EB] px-4 py-2.5">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-slate-900 truncate">
+                <h2 className="font-mono text-sm font-semibold text-[#111827] truncate">
                   {detailData?.ticket?.ticket_code || 'Ticket Inspector'}
                 </h2>
                 {detailData?.ticket && (
@@ -712,17 +679,22 @@ export default function ReviewerDashboard() {
                   </>
                 )}
               </div>
-              <p className="text-[11px] text-slate-500 truncate">
-                {detailData?.ticket
-                  ? `${detailData.ticket.vendor_id} • ${detailData.ticket.submitted_data?.legal_name || ''}`
-                  : 'Click any ticket row to inspect'}
+              <p className="text-[11px] text-[#6B7280] truncate">
+                {detailData?.ticket ? (
+                  <>
+                    <span className="font-mono">{detailData.ticket.vendor_id}</span> •{' '}
+                    {detailData.ticket.submitted_data?.legal_name || ''}
+                  </>
+                ) : (
+                  'Select any ticket row to inspect'
+                )}
               </p>
             </div>
             {detailData?.ticket && (
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
-                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-900"
+                className="rounded-md border border-[#E5E7EB] p-1.5 text-[#6B7280] hover:bg-gray-50 hover:text-[#111827]"
                 title="Expand wide inspection drawer"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
@@ -733,14 +705,14 @@ export default function ReviewerDashboard() {
         </aside>
       </div>
 
-      {/* Expandable Slide-Over Inspection Drawer (for mobile/tablet or expanded view) */}
+      {/* Slide-Over Inspection Drawer */}
       {drawerOpen && selectedTicketId && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs">
-          <div className="relative flex h-full w-full max-w-3xl flex-col bg-white shadow-2xl">
-            <div className="shrink-0 flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/25">
+          <div className="relative flex h-full w-full max-w-3xl flex-col border-l border-[#E5E7EB] bg-white">
+            <div className="shrink-0 flex items-center justify-between border-b border-[#E5E7EB] px-6 py-4">
               <div>
                 <div className="flex items-center gap-2.5">
-                  <h2 className="text-lg font-bold text-slate-900">
+                  <h2 className="font-mono text-base font-semibold text-[#111827]">
                     {detailData?.ticket?.ticket_code || 'Ticket Inspection'}
                   </h2>
                   {detailData?.ticket && (
@@ -750,15 +722,18 @@ export default function ReviewerDashboard() {
                     </>
                   )}
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Vendor: {detailData?.ticket?.vendor_id || '—'} • Created:{' '}
-                  {formatDate(detailData?.ticket?.created_at)}
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  Vendor: <span className="font-mono">{detailData?.ticket?.vendor_id || '—'}</span> •
+                  Created:{' '}
+                  <span className="font-mono tabular-nums">
+                    {formatDate(detailData?.ticket?.created_at)}
+                  </span>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="rounded-md p-2 text-[#6B7280] hover:bg-gray-100 hover:text-[#111827]"
               >
                 <X className="h-5 w-5" />
               </button>

@@ -2,14 +2,12 @@ import React, { useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
-  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
   Copy,
-  Cpu,
   FileCheck2,
   FileText,
   FileUp,
@@ -20,7 +18,7 @@ import {
   RotateCcw,
   Send,
   ShieldCheck,
-  Sparkles,
+  Terminal,
   UploadCloud,
   User,
   X,
@@ -33,19 +31,26 @@ import { RiskBadge, StatusBadge } from './StatusBadges'
 const ALLOWED_EXTS = ['.pdf', '.png', '.jpg', '.jpeg', '.webp']
 
 const INITIAL_STEPS = [
-  { id: 'parse_tax_cert', label: 'Parse Tax Certificate', group: 'AI Vision' },
-  { id: 'parse_bank_proof', label: 'Parse Bank Proof', group: 'AI Vision' },
-  { id: 'parse_compliance_doc', label: 'Parse Compliance Doc', group: 'AI Vision' },
-  { id: 'validate_jurisdiction_format', label: 'Jurisdiction Format', group: 'Deterministic' },
-  { id: 'check_document_expiry', label: 'Compliance Expiry', group: 'Deterministic' },
-  { id: 'check_duplicates_watchlist', label: 'Watchlist & Duplicates', group: 'Deterministic' },
-  { id: 'cross_verify_fields', label: 'AI Cross-Verification', group: 'AI Judgment' },
+  { id: 'parse_tax_cert', label: 'parse_tax_cert', group: 'multimodal' },
+  { id: 'parse_bank_proof', label: 'parse_bank_proof', group: 'multimodal' },
+  { id: 'parse_compliance_doc', label: 'parse_compliance_doc', group: 'multimodal' },
+  { id: 'validate_jurisdiction_format', label: 'validate_jurisdiction_format', group: 'deterministic' },
+  { id: 'check_document_expiry', label: 'check_document_expiry', group: 'deterministic' },
+  { id: 'check_duplicates_watchlist', label: 'check_duplicates_watchlist', group: 'deterministic' },
+  { id: 'cross_verify_fields', label: 'cross_verify_fields', group: 'judgment' },
 ]
 
 function makeInitialTracker() {
   const map = {}
   for (const s of INITIAL_STEPS) {
-    map[s.id] = { status: 'pending', summary: 'Waiting for submission', round: 0 }
+    map[s.id] = {
+      status: 'pending',
+      summary: 'Queued',
+      round: 0,
+      startedAt: null,
+      durationMs: null,
+      timestamp: null,
+    }
   }
   return map
 }
@@ -70,6 +75,12 @@ function validateClientFile(file) {
     return `File "${file.name}" exceeds 15 MB.`
   }
   return null
+}
+
+function formatDuration(ms) {
+  if (ms == null) return null
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  return `${(ms / 1000).toFixed(2)}s`
 }
 
 function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, onClear }) {
@@ -103,14 +114,14 @@ function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, 
           if (dropped) handleFile(dropped)
         }}
         onClick={() => !disabled && inputRef.current?.click()}
-        className={`relative flex cursor-pointer items-center justify-between rounded-xl border-2 border-dashed px-3 py-2 transition-all ${
+        className={`relative flex cursor-pointer items-center justify-between rounded-md border border-dashed px-3 py-2 transition-colors ${
           disabled
-            ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-70'
+            ? 'cursor-not-allowed border-gray-200 bg-gray-50 opacity-70'
             : dragging
-            ? 'border-indigo-500 bg-indigo-50/60'
+            ? 'border-[#111827] bg-gray-50'
             : file
             ? 'border-emerald-300 bg-emerald-50/40 hover:border-emerald-400'
-            : 'border-slate-300 bg-white hover:border-indigo-400 hover:bg-slate-50'
+            : 'border-gray-300 bg-white hover:border-gray-400 hover:bg-gray-50/60'
         }`}
       >
         <input
@@ -127,20 +138,22 @@ function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, 
         />
         <div className="flex items-center gap-2.5 min-w-0">
           <div
-            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-              file ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
+              file
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : 'border-[#E5E7EB] bg-[#F8F9FA] text-[#6B7280]'
             }`}
           >
-            {file ? <FileCheck2 className="h-4 w-4" /> : <UploadCloud className="h-4 w-4" />}
+            {file ? <FileCheck2 className="h-3.5 w-3.5" /> : <UploadCloud className="h-3.5 w-3.5" />}
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-800 truncate">{title}</p>
+            <p className="text-xs font-medium text-[#111827] truncate">{title}</p>
             {file ? (
-              <p className="text-[11px] text-emerald-700 truncate">
+              <p className="font-mono text-[11px] text-emerald-700 truncate">
                 {file.name} ({(file.size / 1024).toFixed(1)} KB)
               </p>
             ) : (
-              <p className="text-[11px] text-slate-500 truncate">{subtitle}</p>
+              <p className="text-[11px] text-[#6B7280] truncate">{subtitle}</p>
             )}
           </div>
         </div>
@@ -151,13 +164,13 @@ function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, 
               e.stopPropagation()
               onClear(slotKey)
             }}
-            className="ml-2 rounded-lg p-1 text-slate-400 hover:bg-white hover:text-rose-600"
+            className="ml-2 rounded p-1 text-gray-400 hover:bg-white hover:text-rose-600"
             title="Remove file"
           >
             <X className="h-3.5 w-3.5" />
           </button>
         ) : (
-          <span className="ml-2 shrink-0 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600">
+          <span className="ml-2 shrink-0 rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827]">
             {file ? 'Selected' : 'Browse'}
           </span>
         )}
@@ -228,10 +241,10 @@ export default function VendorPortal() {
         message_type: 'text',
         content: {
           text:
-            'Welcome to VeriFlow Vendor Onboarding! Complete this 3-step verification flow:\n' +
-            '1. Enter your legal entity, tax ID, and payout banking details.\n' +
-            '2. Upload your Tax Certificate, Bank Proof, and Compliance Certificate.\n' +
-            '3. Watch our Hybrid LangGraph Agent verify your submission in real time.',
+            'Onboarding intake initialized. Complete the three steps below to run automated compliance verification:\n' +
+            '1. Provide legal entity, tax ID, and payout banking details.\n' +
+            '2. Attach Tax Certificate, Bank Proof, and Compliance Certificate.\n' +
+            '3. Review real-time deterministic and document checks.',
         },
       },
     ])
@@ -269,6 +282,11 @@ export default function VendorPortal() {
           status: log.details.status || 'pass',
           summary: log.details.summary || '',
           round: log.details.round || 0,
+          startedAt: null,
+          durationMs: null,
+          timestamp: log.created_at
+            ? new Date(log.created_at).toLocaleTimeString([], { hour12: false })
+            : null,
         }
       }
     }
@@ -279,6 +297,9 @@ export default function VendorPortal() {
             status: v.passed === false || v.flagged ? 'flag' : 'pass',
             summary: v.message || v.summary || 'Completed',
             round: t.clarification_round || 0,
+            startedAt: null,
+            durationMs: null,
+            timestamp: null,
           }
         }
       }
@@ -382,26 +403,41 @@ export default function VendorPortal() {
     }
 
     if (eventName === 'tool_start') {
+      const now = performance.now()
+      const ts = new Date().toLocaleTimeString([], { hour12: false })
       setTracker((prev) => ({
         ...prev,
         [data.tool]: {
           status: 'checking',
           summary: 'Running verification check...',
           round: data.round || 0,
+          startedAt: now,
+          durationMs: null,
+          timestamp: ts,
         },
       }))
       return
     }
 
     if (eventName === 'tool_result') {
-      setTracker((prev) => ({
-        ...prev,
-        [data.tool]: {
-          status: data.status || 'pass',
-          summary: data.summary || '',
-          round: data.round || 0,
-        },
-      }))
+      const now = performance.now()
+      const ts = new Date().toLocaleTimeString([], { hour12: false })
+      setTracker((prev) => {
+        const prevEntry = prev[data.tool]
+        const durationMs =
+          prevEntry?.startedAt != null ? Math.max(1, now - prevEntry.startedAt) : null
+        return {
+          ...prev,
+          [data.tool]: {
+            status: data.status || 'pass',
+            summary: data.summary || '',
+            round: data.round || 0,
+            startedAt: prevEntry?.startedAt || null,
+            durationMs,
+            timestamp: ts,
+          },
+        }
+      })
       if (data.tool?.startsWith('parse_') && data.data) {
         const slot = data.tool.replace('parse_', '')
         setExtractedData((prev) => ({ ...prev, [slot]: data.data }))
@@ -606,44 +642,44 @@ export default function VendorPortal() {
   }
 
   // ---------------------------------------------------------------------------
-  // Executive Full-Page Split Login Screen (No outer scroll, zero dead space)
+  // Enterprise Full-Page Split Login Screen
   // ---------------------------------------------------------------------------
   if (!activeVendorId) {
     return (
       <div className="h-full w-full p-4 sm:p-5 lg:overflow-hidden">
-        <div className="grid h-full w-full grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Left Sign-In & Onboarding Guide Card */}
-          <div className="lg:col-span-5 flex h-full flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm overflow-y-auto">
+        <div className="grid h-full w-full grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Left Sign-In Card */}
+          <div className="lg:col-span-5 flex h-full flex-col justify-between rounded-lg border border-[#E5E7EB] bg-white p-6 shadow-xs overflow-y-auto">
             <div className="space-y-5">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-                  <Sparkles className="h-5 w-5" />
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold text-slate-900">Vendor Onboarding Portal</h1>
-                  <p className="text-xs text-slate-500">
-                    Sign in with a Vendor ID to start a new application or resume a pending review
-                  </p>
-                </div>
+              <div className="border-b border-[#E5E7EB] pb-4">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                  Vendor Onboarding
+                </p>
+                <h1 className="mt-1 text-lg font-semibold text-[#111827]">
+                  Sign in to Compliance Portal
+                </h1>
+                <p className="mt-0.5 text-xs text-[#6B7280]">
+                  Enter a Vendor ID to initiate onboarding or resume a pending verification ticket.
+                </p>
               </div>
 
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
-                    Vendor ID
+                  <label className="block text-xs font-medium text-[#111827] mb-1.5">
+                    Vendor Identifier
                   </label>
                   <input
                     type="text"
                     value={vendorIdInput}
                     onChange={(e) => setVendorIdInput(e.target.value)}
-                    placeholder="e.g., VND-ACME-01"
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    placeholder="VND-ACME-01"
+                    className="w-full rounded-md border border-[#E5E7EB] px-3 py-2 font-mono text-sm text-[#111827] focus:border-[#111827] focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                    Quick Fill Vendor IDs
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280] mb-2">
+                    Sample Vendor IDs
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {['VND-ACME-01', 'VND-NOVAGRID-01', 'VND-VERVE-03', 'VND-CLOUDSPARK-05'].map((id) => (
@@ -651,10 +687,10 @@ export default function VendorPortal() {
                         key={id}
                         type="button"
                         onClick={() => setVendorIdInput(id)}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                        className={`rounded-md border px-2.5 py-1 font-mono text-xs transition-colors ${
                           vendorIdInput === id
-                            ? 'border-indigo-400 bg-indigo-50 text-indigo-700'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/50'
+                            ? 'border-[#111827] bg-[#111827] text-white'
+                            : 'border-[#E5E7EB] bg-[#F8F9FA] text-[#111827] hover:bg-gray-100'
                         }`}
                       >
                         {id}
@@ -664,7 +700,7 @@ export default function VendorPortal() {
                 </div>
 
                 {loginError && (
-                  <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                  <div className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
                     <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                     <span>{loginError}</span>
                   </div>
@@ -673,7 +709,7 @@ export default function VendorPortal() {
                 <button
                   type="submit"
                   disabled={sessionLoading}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-md bg-[#111827] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1F2937] disabled:opacity-60"
                 >
                   {sessionLoading ? (
                     <>
@@ -689,87 +725,87 @@ export default function VendorPortal() {
                 </button>
               </form>
 
-              {/* Supported Jurisdictions & 3-Step Summary */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  3-Step Automated Verification
+              {/* 3-Step Workflow Summary */}
+              <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3.5 space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                  Verification Pipeline
                 </p>
-                <div className="space-y-1.5 text-xs text-slate-600">
+                <div className="space-y-1.5 text-xs text-[#111827]">
                   <div className="flex items-center gap-2">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[10px] font-bold text-indigo-700">1</span>
-                    <span>Submit legal entity, tax ID, and payout bank details</span>
+                    <span className="font-mono text-[11px] font-semibold text-[#6B7280]">01</span>
+                    <span>Submit entity legal name, tax ID, and payout banking details</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[10px] font-bold text-indigo-700">2</span>
+                    <span className="font-mono text-[11px] font-semibold text-[#6B7280]">02</span>
                     <span>Upload Tax Certificate, Bank Proof &amp; Compliance Cert</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[10px] font-bold text-indigo-700">3</span>
-                    <span>Real-time validation for India (GSTIN/IFSC) &amp; US (EIN/ABA)</span>
+                    <span className="font-mono text-[11px] font-semibold text-[#6B7280]">03</span>
+                    <span>Automated format, expiry, watchlist &amp; cross-doc checks</span>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="mt-4 border-t border-slate-100 pt-4">
-              <div className="grid grid-cols-3 gap-2.5 text-center">
-                <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-100">
-                  <p className="text-base font-bold text-slate-900">7</p>
-                  <p className="text-[11px] text-slate-500">Live Checks</p>
+            <div className="mt-4 border-t border-[#E5E7EB] pt-4">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5">
+                  <p className="text-lg font-semibold tabular-nums text-[#111827]">7</p>
+                  <p className="text-[11px] text-[#6B7280]">Pipeline Checks</p>
                 </div>
-                <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-100">
-                  <p className="text-base font-bold text-indigo-600">Vision</p>
-                  <p className="text-[11px] text-slate-500">Batch Multimodal</p>
+                <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5">
+                  <p className="text-lg font-semibold tabular-nums text-[#111827]">IN / US</p>
+                  <p className="text-[11px] text-[#6B7280]">Jurisdictions</p>
                 </div>
-                <div className="rounded-xl bg-slate-50 p-2.5 border border-slate-100">
-                  <p className="text-base font-bold text-emerald-600">SSE</p>
-                  <p className="text-[11px] text-slate-500">Real-Time Trace</p>
+                <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5">
+                  <p className="text-lg font-semibold tabular-nums text-[#111827]">SSE</p>
+                  <p className="text-[11px] text-[#6B7280]">Live Telemetry</p>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Right Architecture & 1-Click Scenario Launcher */}
-          <div className="lg:col-span-7 flex h-full flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm overflow-y-auto gap-4">
+          {/* Right Operational Architecture & 1-Click Scenarios */}
+          <div className="lg:col-span-7 flex h-full flex-col justify-between rounded-lg border border-[#E5E7EB] bg-white p-6 shadow-xs overflow-y-auto gap-4">
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-3">
                 <div className="flex items-center gap-2">
-                  <Layers className="h-4 w-4 text-indigo-600" />
-                  <h2 className="text-sm font-bold text-slate-900">
-                    Hybrid Agentic Compliance Architecture
+                  <Layers className="h-4 w-4 text-[#111827]" />
+                  <h2 className="text-sm font-semibold text-[#111827]">
+                    Compliance Verification Architecture
                   </h2>
                 </div>
-                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
-                  Deterministic + LangGraph AI
+                <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[11px] text-[#6B7280]">
+                  Deterministic + LangGraph
                 </span>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                    1. Hard Rules (Python)
+                <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
+                    Deterministic Rules
                   </div>
-                  <p className="mt-1.5 text-[11px] text-slate-600 leading-relaxed">
-                    India GSTIN/IFSC &amp; US EIN/Routing regex, document expiry, and sanctions watchlist checks.
+                  <p className="mt-1 text-[11px] text-[#6B7280] leading-relaxed">
+                    India GSTIN/IFSC &amp; US EIN/ABA regex, expiry validation, and sanctions screening.
                   </p>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                    <Cpu className="h-3.5 w-3.5 text-indigo-600" />
-                    2. Gemini Vision
+                <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                    <FileText className="h-3.5 w-3.5 text-[#111827]" />
+                    Document Extraction
                   </div>
-                  <p className="mt-1.5 text-[11px] text-slate-600 leading-relaxed">
-                    Native PDF/image extraction and cross-document conflict vs. DBA variation classification.
+                  <p className="mt-1 text-[11px] text-[#6B7280] leading-relaxed">
+                    Batch multimodal PDF/image parsing and cross-document conflict classification.
                   </p>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                    <Bot className="h-3.5 w-3.5 text-amber-600" />
-                    3. Clarification Loop
+                <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                    <Terminal className="h-3.5 w-3.5 text-amber-700" />
+                    Clarification Loop
                   </div>
-                  <p className="mt-1.5 text-[11px] text-slate-600 leading-relaxed">
-                    Auto-approves clean vendors, halts hard fraud immediately, and guides fixable issues.
+                  <p className="mt-1 text-[11px] text-[#6B7280] leading-relaxed">
+                    Auto-clears valid entities, blocks hard fraud, and routes fixable gaps inline.
                   </p>
                 </div>
               </div>
@@ -777,18 +813,18 @@ export default function VendorPortal() {
 
             <div className="flex flex-1 flex-col justify-between space-y-2.5">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  1-Click Demo Scenarios (Pre-fills Form &amp; Vendor ID)
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                  1-Click Test Scenarios
                 </p>
-                <span className="text-[11px] text-slate-400">PDFs in /mock_docs/</span>
+                <span className="font-mono text-[11px] text-[#6B7280]">/mock_docs/</span>
               </div>
-              <div className="flex flex-1 flex-col divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+              <div className="flex flex-1 flex-col divide-y divide-[#E5E7EB] rounded-md border border-[#E5E7EB] overflow-hidden">
                 {DEMO_SCENARIOS.map((sc) => {
                   const toneMap = {
                     emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
                     rose: 'bg-rose-50 text-rose-700 border-rose-200',
                     amber: 'bg-amber-50 text-amber-700 border-amber-200',
-                    indigo: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+                    indigo: 'bg-gray-100 text-gray-700 border-gray-300',
                   }
                   return (
                     <button
@@ -796,21 +832,24 @@ export default function VendorPortal() {
                       type="button"
                       disabled={sessionLoading}
                       onClick={() => loginWithVendorId(sc.vendorId, sc)}
-                      className="flex flex-1 w-full items-center justify-between gap-3 bg-white px-4 py-3 text-left transition hover:bg-indigo-50/40 disabled:opacity-60"
+                      className="flex flex-1 w-full items-center justify-between gap-3 bg-white px-4 py-2.5 text-left transition-colors hover:bg-gray-50 disabled:opacity-60"
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 truncate">{sc.label}</p>
-                        <p className="text-[11px] text-slate-500 truncate mt-0.5">{sc.expectedOutcome}</p>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] text-[#6B7280]">{sc.vendorId}</span>
+                          <p className="text-xs font-semibold text-[#111827] truncate">{sc.label}</p>
+                        </div>
+                        <p className="text-[11px] text-[#6B7280] truncate mt-0.5">{sc.expectedOutcome}</p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span
-                          className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${
                             toneMap[sc.badgeTone] || toneMap.indigo
                           }`}
                         >
                           {sc.badge}
                         </span>
-                        <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                        <ChevronRight className="h-3.5 w-3.5 text-[#6B7280]" />
                       </div>
                     </button>
                   )
@@ -824,35 +863,33 @@ export default function VendorPortal() {
   }
 
   // ---------------------------------------------------------------------------
-  // Viewport-Locked Split-Screen Logged-In Portal
+  // Logged-In Split-Screen Operational Workspace
   // ---------------------------------------------------------------------------
   return (
     <div className="flex h-full w-full flex-col gap-3 px-4 py-3 sm:px-6 lg:overflow-hidden">
-      {/* Compact Top Demo Bar */}
-      <div className="shrink-0 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
+      {/* Compact Session & Demo Toolbar */}
+      <div className="shrink-0 rounded-lg border border-[#E5E7EB] bg-white px-4 py-2 shadow-xs">
         <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
-              <User className="h-3.5 w-3.5 text-indigo-600" />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2.5 py-1 font-mono text-xs font-medium text-[#111827]">
+              <User className="h-3.5 w-3.5 text-[#6B7280]" />
               {activeVendorId}
             </span>
             {ticket?.ticket_code && (
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">
-                Ticket: {ticket.ticket_code}
+              <span className="inline-flex items-center rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 font-mono text-xs font-semibold text-[#111827]">
+                {ticket.ticket_code}
               </span>
             )}
             {ticket?.status && <StatusBadge status={ticket.status} />}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Demo Scenario:
-            </label>
+            <label className="text-xs font-medium text-[#6B7280]">Load Demo Scenario:</label>
             <select
               value={selectedScenarioId}
               onChange={(e) => handleScenarioChange(e.target.value)}
               disabled={isStreaming}
-              className="rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 focus:border-indigo-500 focus:outline-none disabled:opacity-60"
+              className="rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] focus:border-[#111827] focus:outline-none disabled:opacity-60"
             >
               <option value="">-- Select a test scenario --</option>
               {DEMO_SCENARIOS.map((sc) => (
@@ -866,10 +903,9 @@ export default function VendorPortal() {
               type="button"
               disabled={isStreaming}
               onClick={() => resetForNewApplication(true)}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              title="Start a fresh submission"
+              className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-gray-50 disabled:opacity-50"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3 w-3 text-[#6B7280]" />
               New Application
             </button>
 
@@ -877,52 +913,50 @@ export default function VendorPortal() {
               type="button"
               disabled={isStreaming}
               onClick={() => resetForNewApplication(false)}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-rose-600 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-xs font-medium text-[#6B7280] hover:bg-gray-50 hover:text-rose-700 disabled:opacity-50"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-3 w-3" />
               Switch Vendor
             </button>
           </div>
         </div>
 
         {selectedScenario && (
-          <div className="mt-2 flex items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/70 px-3 py-1.5 text-xs text-indigo-950">
-            <Info className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-            <span className="font-semibold truncate">{selectedScenario.expectedOutcome}</span>
-            <span className="hidden xl:inline text-indigo-700 font-mono text-[11px] truncate">
+          <div className="mt-2 flex items-center gap-2 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-1.5 text-xs text-[#111827]">
+            <Info className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
+            <span className="font-medium truncate">{selectedScenario.expectedOutcome}</span>
+            <span className="hidden xl:inline font-mono text-[11px] text-[#6B7280] truncate">
               — {selectedScenario.mockFilesHint}
             </span>
           </div>
         )}
       </div>
 
-      {/* Split-Screen Grid locked to remaining viewport height */}
+      {/* Split-Screen Grid */}
       <div className="flex-1 min-h-0 grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* LEFT PANEL: Live Conversational Agent */}
-        <section className="lg:col-span-7 flex h-full min-h-0 flex-col rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-          <div className="shrink-0 flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2.5">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white">
-                <Bot className="h-4 w-4" />
-              </div>
+        {/* LEFT PANEL: Operational Intake Thread */}
+        <section className="lg:col-span-7 flex h-full min-h-0 flex-col rounded-lg border border-[#E5E7EB] bg-white shadow-xs overflow-hidden">
+          <div className="shrink-0 flex items-center justify-between border-b border-[#E5E7EB] bg-white px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <Terminal className="h-4 w-4 text-[#6B7280]" />
               <div>
-                <h2 className="text-sm font-bold text-slate-900">Onboarding Verification Agent</h2>
-                <p className="text-[11px] text-slate-500">
+                <h2 className="text-sm font-semibold text-[#111827]">Onboarding Verification Thread</h2>
+                <p className="text-[11px] text-[#6B7280]">
                   {isStreaming
-                    ? liveStatusMsg || 'Analyzing documents & compliance rules...'
-                    : 'Interactive intake, real-time clarification & decisioning'}
+                    ? liveStatusMsg || 'Executing verification pipeline...'
+                    : 'Entity intake, document submission, and compliance resolution'}
                 </p>
               </div>
             </div>
             {isStreaming && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[11px] font-medium text-[#111827]">
                 <Loader2 className="h-3 w-3 animate-spin" />
-                Live SSE
+                STREAMING
               </span>
             )}
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 bg-[#F8F9FA]/40">
             {chatHistory.map((msg) => {
               const isVendor = msg.sender === 'vendor'
 
@@ -930,22 +964,18 @@ export default function VendorPortal() {
                 return (
                   <div
                     key={msg.id}
-                    className={`flex gap-2.5 ${isVendor ? 'justify-end' : 'justify-start'}`}
+                    className={`rounded-md border px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-line ${
+                      isVendor
+                        ? 'border-[#E5E7EB] bg-white text-[#111827] ml-8'
+                        : 'border-[#E5E7EB] border-l-2 border-l-[#111827] bg-white text-[#111827]'
+                    }`}
                   >
-                    {!isVendor && (
-                      <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 mt-0.5">
-                        <Bot className="h-3.5 w-3.5" />
-                      </div>
-                    )}
-                    <div
-                      className={`max-w-[88%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed whitespace-pre-line ${
-                        isVendor
-                          ? 'bg-slate-900 text-white rounded-br-sm'
-                          : 'border border-slate-200 bg-slate-50 text-slate-800 rounded-bl-sm'
-                      }`}
-                    >
-                      {msg.content?.text}
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                        {isVendor ? activeVendorId : 'SYSTEM / COMPLIANCE'}
+                      </span>
                     </div>
+                    {msg.content?.text}
                   </div>
                 )
               }
@@ -954,47 +984,50 @@ export default function VendorPortal() {
                 const sub = msg.content?.submitted_data || {}
                 const fileNames = msg.content?.files || {}
                 return (
-                  <div key={msg.id} className="flex justify-end">
-                    <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-slate-900 p-3.5 text-white shadow-sm">
-                      <div className="flex items-center justify-between border-b border-slate-700 pb-1.5 mb-2.5">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-                          Submitted Application Snapshot
+                  <div
+                    key={msg.id}
+                    className="rounded-lg border border-[#E5E7EB] bg-white p-3.5 shadow-xs"
+                  >
+                    <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2 mb-2.5">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                        Submitted Payload
+                      </span>
+                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700">
+                        RECEIVED
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                      <div>
+                        <span className="text-[#6B7280]">Legal Name:</span>{' '}
+                        <span className="font-medium text-[#111827]">{sub.legal_name}</span>
+                      </div>
+                      <div>
+                        <span className="text-[#6B7280]">Country:</span>{' '}
+                        <span className="font-medium text-[#111827]">{sub.country}</span>
+                      </div>
+                      <div>
+                        <span className="text-[#6B7280]">Tax ID:</span>{' '}
+                        <span className="font-mono text-[#111827]">{sub.tax_id}</span>
+                      </div>
+                      <div>
+                        <span className="text-[#6B7280]">Bank Code:</span>{' '}
+                        <span className="font-mono text-[#111827]">{sub.bank_code}</span>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="text-[#6B7280]">Account #:</span>{' '}
+                        <span className="font-mono text-[#111827]">{sub.bank_account}</span>
+                      </div>
+                    </div>
+                    <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-[#E5E7EB] pt-2">
+                      {Object.entries(fileNames).map(([slot, fname]) => (
+                        <span
+                          key={slot}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[11px] text-[#111827]"
+                        >
+                          <FileText className="h-3 w-3 text-[#6B7280]" />
+                          {fname}
                         </span>
-                        <span className="text-[11px] text-emerald-400 font-medium">Sent</span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-                        <div>
-                          <span className="text-slate-400">Legal Name:</span>{' '}
-                          <span className="font-medium">{sub.legal_name}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400">Country:</span>{' '}
-                          <span className="font-medium">{sub.country}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400">Tax ID:</span>{' '}
-                          <span className="font-mono">{sub.tax_id}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400">Bank Code:</span>{' '}
-                          <span className="font-mono">{sub.bank_code}</span>
-                        </div>
-                        <div className="col-span-2">
-                          <span className="text-slate-400">Account #:</span>{' '}
-                          <span className="font-mono">{sub.bank_account}</span>
-                        </div>
-                      </div>
-                      <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-slate-700 pt-2">
-                        {Object.entries(fileNames).map(([slot, fname]) => (
-                          <span
-                            key={slot}
-                            className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200"
-                          >
-                            <FileText className="h-3 w-3 text-indigo-400" />
-                            {fname}
-                          </span>
-                        ))}
-                      </div>
+                      ))}
                     </div>
                   </div>
                 )
@@ -1002,14 +1035,12 @@ export default function VendorPortal() {
 
               if (msg.message_type === 'fix_widget') {
                 return (
-                  <div key={msg.id} className="flex gap-2.5 justify-start">
-                    <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700 mt-0.5">
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                    </div>
-                    <div className="max-w-[90%] rounded-2xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
-                      <p className="font-semibold">{msg.content?.message}</p>
-                      <p className="mt-1 text-amber-800">{msg.content?.fix_widget?.description}</p>
-                    </div>
+                  <div
+                    key={msg.id}
+                    className="rounded-md border border-amber-200 border-l-2 border-l-amber-600 bg-amber-50/40 p-3 text-xs text-[#111827]"
+                  >
+                    <p className="font-semibold">{msg.content?.message}</p>
+                    <p className="mt-1 text-[#6B7280]">{msg.content?.fix_widget?.description}</p>
                   </div>
                 )
               }
@@ -1017,68 +1048,70 @@ export default function VendorPortal() {
               if (msg.message_type === 'ticket_card') {
                 const tc = msg.content || {}
                 return (
-                  <div key={msg.id} className="flex gap-2.5 justify-start">
-                    <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 mt-0.5">
-                      <Bot className="h-3.5 w-3.5" />
-                    </div>
-                    <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                        <div>
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                            Verification Ticket
-                          </p>
-                          <p className="text-sm font-bold text-slate-900">{tc.ticket_code}</p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <StatusBadge status={tc.status} />
-                          <RiskBadge riskLevel={tc.risk_level} />
-                        </div>
+                  <div
+                    key={msg.id}
+                    className="rounded-lg border border-[#E5E7EB] bg-white p-4 shadow-xs space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E7EB] pb-2.5">
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                          Verification Ticket
+                        </p>
+                        <p className="font-mono text-sm font-semibold text-[#111827]">
+                          {tc.ticket_code}
+                        </p>
                       </div>
-
-                      <p className="text-xs text-slate-700">{tc.summary}</p>
-
-                      {Array.isArray(tc.failed_checks) && tc.failed_checks.length > 0 && (
-                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-1">
-                          <p className="text-[11px] font-semibold text-slate-700">Flagged Findings:</p>
-                          {tc.failed_checks.map((fc, idx) => (
-                            <div key={idx} className="text-[11px] text-slate-600">
-                              <span className="font-semibold text-slate-800">{fc.title}:</span>{' '}
-                              {fc.detail}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {tc.vendor_email_draft && (
-                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="text-[11px] font-semibold text-slate-700">
-                              Vendor Action Notice / Email Draft
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => copyEmailNotice(tc.vendor_email_draft)}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:text-slate-900"
-                            >
-                              {copiedTicketId ? (
-                                <>
-                                  <Check className="h-3 w-3 text-emerald-600" />
-                                  Copied
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="h-3 w-3" />
-                                  Copy
-                                </>
-                              )}
-                            </button>
-                          </div>
-                          <pre className="whitespace-pre-wrap font-sans text-[11px] text-slate-700 leading-relaxed">
-                            {tc.vendor_email_draft}
-                          </pre>
-                        </div>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        <StatusBadge status={tc.status} />
+                        <RiskBadge riskLevel={tc.risk_level} />
+                      </div>
                     </div>
+
+                    <p className="text-xs text-[#111827] leading-relaxed">{tc.summary}</p>
+
+                    {Array.isArray(tc.failed_checks) && tc.failed_checks.length > 0 && (
+                      <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5 space-y-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                          Flagged Checks
+                        </p>
+                        {tc.failed_checks.map((fc, idx) => (
+                          <div key={idx} className="text-xs text-[#111827]">
+                            <span className="font-semibold">{fc.title}:</span>{' '}
+                            <span className="text-[#6B7280]">{fc.detail}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {tc.vendor_email_draft && (
+                      <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3">
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                            Vendor Action Notice
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => copyEmailNotice(tc.vendor_email_draft)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827] hover:bg-gray-50"
+                          >
+                            {copiedTicketId ? (
+                              <>
+                                <Check className="h-3 w-3 text-emerald-700" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3 text-[#6B7280]" />
+                                Copy
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <pre className="whitespace-pre-wrap font-sans text-xs text-[#111827] leading-relaxed">
+                          {tc.vendor_email_draft}
+                        </pre>
+                      </div>
+                    )}
                   </div>
                 )
               }
@@ -1089,19 +1122,17 @@ export default function VendorPortal() {
             {/* Interactive Initial Form + Upload Cards */}
             {!isSubmitted && (
               <form onSubmit={handleSubmitOnboarding} className="space-y-3">
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                      Step 1: Company, Tax & Banking Details
+                <div className="rounded-lg border border-[#E5E7EB] bg-white p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#111827]">
+                      1. Entity, Tax &amp; Banking Details
                     </h3>
-                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 border border-slate-200">
-                      form_card
-                    </span>
+                    <span className="font-mono text-[10px] text-[#6B7280]">form_card</span>
                   </div>
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
                         Legal Business Name *
                       </label>
                       <input
@@ -1109,19 +1140,19 @@ export default function VendorPortal() {
                         required
                         value={formData.legal_name}
                         onChange={(e) => setFormData({ ...formData, legal_name: e.target.value })}
-                        placeholder="e.g., NovaGrid Systems Pvt Ltd"
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                        placeholder="NovaGrid Systems Pvt Ltd"
+                        className="w-full rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
                         Country / Jurisdiction *
                       </label>
                       <select
                         value={formData.country}
                         onChange={(e) => setFormData({ ...formData, country: e.target.value })}
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                        className="w-full rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
                       >
                         <option value="India">India (GSTIN + IFSC)</option>
                         <option value="US">United States (EIN + Routing #)</option>
@@ -1129,7 +1160,7 @@ export default function VendorPortal() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
                         {formData.country === 'India' ? 'GSTIN (15 chars) *' : 'US EIN (XX-XXXXXXX) *'}
                       </label>
                       <input
@@ -1138,12 +1169,12 @@ export default function VendorPortal() {
                         value={formData.tax_id}
                         onChange={(e) => setFormData({ ...formData, tax_id: e.target.value })}
                         placeholder={formData.country === 'India' ? '29AABCN4821K1Z9' : '12-3456789'}
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                        className="w-full rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-mono text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
                         Bank Account Number *
                       </label>
                       <input
@@ -1152,12 +1183,12 @@ export default function VendorPortal() {
                         value={formData.bank_account}
                         onChange={(e) => setFormData({ ...formData, bank_account: e.target.value })}
                         placeholder="50200048192034"
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                        className="w-full rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-mono text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
                         {formData.country === 'India' ? 'IFSC Code (11 chars) *' : 'ABA Routing # (9 digits) *'}
                       </label>
                       <input
@@ -1166,12 +1197,12 @@ export default function VendorPortal() {
                         value={formData.bank_code}
                         onChange={(e) => setFormData({ ...formData, bank_code: e.target.value })}
                         placeholder={formData.country === 'India' ? 'HDFC0001234' : '021000021'}
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                        className="w-full rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 font-mono text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
                         Finance Contact Email
                       </label>
                       <input
@@ -1179,25 +1210,23 @@ export default function VendorPortal() {
                         value={formData.contact_email}
                         onChange={(e) => setFormData({ ...formData, contact_email: e.target.value })}
                         placeholder="accounts@company.com"
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                        className="w-full rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
                       />
                     </div>
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                      Step 2: Upload Compliance Documents (PDF / Image)
+                <div className="rounded-lg border border-[#E5E7EB] bg-white p-3.5 space-y-2">
+                  <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#111827]">
+                      2. Supporting Documents (PDF / Image)
                     </h3>
-                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 border border-slate-200">
-                      upload_card
-                    </span>
+                    <span className="font-mono text-[10px] text-[#6B7280]">upload_card</span>
                   </div>
 
                   <FileDropSlot
                     slotKey="tax_cert"
-                    title="1. Tax Registration Certificate *"
+                    title="Tax Registration Certificate *"
                     subtitle="GST Certificate or IRS EIN / W-9 (PDF, PNG, JPG)"
                     file={files.tax_cert}
                     disabled={isStreaming}
@@ -1206,7 +1235,7 @@ export default function VendorPortal() {
                   />
                   <FileDropSlot
                     slotKey="bank_proof"
-                    title="2. Bank Proof / Cancelled Cheque *"
+                    title="Bank Proof / Cancelled Cheque *"
                     subtitle="Cancelled Cheque or Bank Verification Letter"
                     file={files.bank_proof}
                     disabled={isStreaming}
@@ -1215,7 +1244,7 @@ export default function VendorPortal() {
                   />
                   <FileDropSlot
                     slotKey="compliance_doc"
-                    title="3. Security / Compliance Certificate *"
+                    title="Security / Compliance Certificate *"
                     subtitle="Unexpired ISO 27001, SOC 2, or Business License"
                     file={files.compliance_doc}
                     disabled={isStreaming}
@@ -1227,28 +1256,28 @@ export default function VendorPortal() {
                 <button
                   type="submit"
                   disabled={isStreaming}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+                  className="flex w-full items-center justify-center gap-2 rounded-md bg-[#111827] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1F2937] disabled:opacity-60"
                 >
-                  <Send className="h-4 w-4" />
-                  Submit & Run Live Agent Verification
+                  <Send className="h-3.5 w-3.5" />
+                  Submit &amp; Run Verification Pipeline
                 </button>
               </form>
             )}
 
             {/* Active Clarification fix_widget */}
             {activeFixWidget && !isStreaming && (
-              <div className="rounded-2xl border-2 border-amber-300 bg-white p-3.5 shadow-md space-y-2.5">
-                <div className="flex items-center justify-between">
+              <div className="rounded-lg border border-amber-300 bg-white p-3.5 shadow-xs space-y-2.5">
+                <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2">
                   <div className="flex items-center gap-2">
                     <AlertTriangle className="h-4 w-4 text-amber-600" />
-                    <h4 className="text-xs font-bold text-slate-900">{activeFixWidget.title}</h4>
+                    <h4 className="text-xs font-semibold text-[#111827]">{activeFixWidget.title}</h4>
                   </div>
-                  <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                    Attempt {activeFixWidget.round} of 2
+                  <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-700">
+                    ROUND {activeFixWidget.round}/2
                   </span>
                 </div>
 
-                <p className="text-xs text-slate-600">{activeFixWidget.description}</p>
+                <p className="text-xs text-[#6B7280]">{activeFixWidget.description}</p>
 
                 {activeFixWidget.widget_type === 'reupload' && (
                   <FileDropSlot
@@ -1266,7 +1295,7 @@ export default function VendorPortal() {
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {(activeFixWidget.fields || []).map((field) => (
                       <div key={field.name}>
-                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        <label className="block text-[11px] font-medium text-[#111827] mb-1">
                           {field.label}
                         </label>
                         <input
@@ -1276,7 +1305,7 @@ export default function VendorPortal() {
                             setFixFields((prev) => ({ ...prev, [field.name]: e.target.value }))
                           }
                           placeholder={field.placeholder}
-                          className="w-full rounded-xl border border-slate-300 px-3 py-1.5 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                          className="w-full rounded-md border border-[#E5E7EB] px-3 py-1.5 font-mono text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
                         />
                       </div>
                     ))}
@@ -1285,7 +1314,7 @@ export default function VendorPortal() {
 
                 {activeFixWidget.widget_type === 'explain_dba' && (
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    <label className="block text-[11px] font-medium text-[#111827] mb-1">
                       Trade Name / DBA Explanation
                     </label>
                     <textarea
@@ -1293,7 +1322,7 @@ export default function VendorPortal() {
                       value={fixExplanation}
                       onChange={(e) => setFixExplanation(e.target.value)}
                       placeholder={activeFixWidget.placeholder}
-                      className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                      className="w-full rounded-md border border-[#E5E7EB] px-3 py-1.5 text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
                     />
                   </div>
                 )}
@@ -1302,15 +1331,15 @@ export default function VendorPortal() {
                   <button
                     type="button"
                     onClick={() => handleSubmitClarification({ skip: false })}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-[#111827] px-3 py-2 text-xs font-medium text-white hover:bg-[#1F2937]"
                   >
                     <FileUp className="h-3.5 w-3.5" />
-                    Submit Fix & Re-verify
+                    Submit Fix &amp; Re-verify
                   </button>
                   <button
                     type="button"
                     onClick={() => handleSubmitClarification({ skip: true })}
-                    className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center justify-center rounded-md border border-[#E5E7EB] bg-white px-3 py-2 text-xs font-medium text-[#111827] hover:bg-gray-50"
                   >
                     I don&apos;t have this right now
                   </button>
@@ -1320,7 +1349,7 @@ export default function VendorPortal() {
 
             {/* Error Banner */}
             {streamError && (
-              <div className="flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+              <div className="flex items-start justify-between gap-3 rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
                   <div>
@@ -1335,9 +1364,9 @@ export default function VendorPortal() {
                       setIsSubmitted(false)
                       setStreamError('')
                     }}
-                    className="shrink-0 rounded-lg border border-rose-300 bg-white px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100"
+                    className="shrink-0 rounded-md border border-rose-300 bg-white px-2.5 py-1 font-medium text-rose-700 hover:bg-rose-100"
                   >
-                    Edit & Retry
+                    Edit &amp; Retry
                   </button>
                 )}
               </div>
@@ -1345,130 +1374,148 @@ export default function VendorPortal() {
           </div>
         </section>
 
-        {/* RIGHT PANEL: Live Verification Tracker + Extracted Preview */}
+        {/* RIGHT PANEL: CI/CD Execution Log + Extracted Document Fields */}
         <aside className="lg:col-span-5 flex h-full min-h-0 flex-col gap-3 overflow-hidden">
-          {/* Live Stepper */}
-          <div className="shrink-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 mb-2.5">
+          {/* Execution Timeline */}
+          <div className="shrink-0 rounded-lg border border-[#E5E7EB] bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2.5 mb-3">
               <div>
-                <h2 className="text-sm font-bold text-slate-900">Live Verification Tracker</h2>
-                <p className="text-[11px] text-slate-500">
-                  Real-time SSE trace • {completedStepsCount}/{INITIAL_STEPS.length} completed
+                <h2 className="text-sm font-semibold text-[#111827]">Verification Execution Log</h2>
+                <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
+                  {completedStepsCount}/{INITIAL_STEPS.length} checks completed
                 </p>
               </div>
               <div className="flex items-center gap-1.5">
                 {ticket?.clarification_round > 0 && (
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
-                    Round {ticket.clarification_round}
+                  <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[10px] text-[#111827]">
+                    ROUND {ticket.clarification_round}
                   </span>
                 )}
-                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-[#111827]">
                   {Math.round((completedStepsCount / INITIAL_STEPS.length) * 100)}%
                 </span>
               </div>
             </div>
 
-            <div className="h-1.5 w-full rounded-full bg-slate-100 mb-3 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-indigo-600 transition-all duration-300"
-                style={{ width: `${(completedStepsCount / INITIAL_STEPS.length) * 100}%` }}
-              />
-            </div>
+            {/* Vertical CI/CD Timeline */}
+            <div className="relative pl-4">
+              <div className="absolute left-[7px] top-2 bottom-2 w-px bg-[#E5E7EB]" />
+              <div className="space-y-2.5">
+                {INITIAL_STEPS.map((step) => {
+                  const state = tracker[step.id] || { status: 'pending', summary: 'Queued' }
+                  const st = state.status
+                  const durationStr = formatDuration(state.durationMs)
 
-            <div className="space-y-1.5">
-              {INITIAL_STEPS.map((step, idx) => {
-                const state = tracker[step.id] || { status: 'pending', summary: 'Waiting' }
-                const st = state.status
-
-                let icon = <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                let badge = (
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
-                    Pending
-                  </span>
-                )
-                let rowBorder = 'border-slate-200 bg-white'
-
-                if (st === 'checking') {
-                  icon = <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 shrink-0" />
-                  badge = (
-                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
-                      Checking
+                  let nodeDot = (
+                    <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-gray-300 bg-white">
+                      <span className="h-1.5 w-1.5 rounded-full bg-gray-300" />
                     </span>
                   )
-                  rowBorder = 'border-indigo-300 bg-indigo-50/40'
-                } else if (st === 'pass') {
-                  icon = <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                  badge = (
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                      Pass
-                    </span>
+                  let statusBadge = (
+                    <span className="font-mono text-[10px] text-[#6B7280]">PENDING</span>
                   )
-                  rowBorder = 'border-emerald-200 bg-emerald-50/30'
-                } else if (st === 'warn') {
-                  icon = <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                  badge = (
-                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-                      Soft Flag
-                    </span>
-                  )
-                  rowBorder = 'border-amber-200 bg-amber-50/40'
-                } else if (st === 'flag') {
-                  icon = <XCircle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
-                  badge = (
-                    <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
-                      Flagged
-                    </span>
-                  )
-                  rowBorder = 'border-rose-200 bg-rose-50/40'
-                }
 
-                return (
-                  <div
-                    key={step.id}
-                    className={`rounded-xl border px-3 py-1.5 transition-all ${rowBorder}`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {icon}
-                        <p className="text-xs font-semibold text-slate-900 truncate">
-                          {idx + 1}. {step.label}
-                        </p>
-                        <span className="hidden sm:inline text-[10px] text-slate-400">
-                          • {step.group}
-                        </span>
+                  if (st === 'checking') {
+                    nodeDot = (
+                      <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-[#111827] bg-white">
+                        <Loader2 className="h-2.5 w-2.5 animate-spin text-[#111827]" />
+                      </span>
+                    )
+                    statusBadge = (
+                      <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#111827]">
+                        RUNNING
+                      </span>
+                    )
+                  } else if (st === 'pass') {
+                    nodeDot = (
+                      <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-600 text-white">
+                        <Check className="h-2.5 w-2.5" />
+                      </span>
+                    )
+                    statusBadge = (
+                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-700">
+                        PASS
+                      </span>
+                    )
+                  } else if (st === 'warn') {
+                    nodeDot = (
+                      <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-500 text-white">
+                        <AlertTriangle className="h-2.5 w-2.5" />
+                      </span>
+                    )
+                    statusBadge = (
+                      <span className="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-700">
+                        SOFT FLAG
+                      </span>
+                    )
+                  } else if (st === 'flag') {
+                    nodeDot = (
+                      <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-600 text-white">
+                        <X className="h-2.5 w-2.5" />
+                      </span>
+                    )
+                    statusBadge = (
+                      <span className="rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-rose-700">
+                        FLAGGED
+                      </span>
+                    )
+                  }
+
+                  return (
+                    <div key={step.id} className="relative pl-3">
+                      <div className="absolute -left-4 top-0.5 z-10">{nodeDot}</div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono text-xs font-medium text-[#111827] truncate">
+                            {step.label}
+                          </span>
+                          <span className="hidden sm:inline font-mono text-[10px] text-[#6B7280]">
+                            [{step.group}]
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {durationStr && (
+                            <span className="font-mono text-[10px] tabular-nums text-[#6B7280]">
+                              {durationStr}
+                            </span>
+                          )}
+                          {state.timestamp && !durationStr && (
+                            <span className="font-mono text-[10px] tabular-nums text-[#6B7280]">
+                              {state.timestamp}
+                            </span>
+                          )}
+                          {statusBadge}
+                        </div>
                       </div>
-                      {badge}
+                      {state.summary && st !== 'pending' && (
+                        <p className="mt-0.5 text-[11px] text-[#6B7280] leading-snug line-clamp-2">
+                          {state.summary}
+                        </p>
+                      )}
                     </div>
-                    {state.summary && st !== 'pending' && (
-                      <p className="mt-1 pl-5 text-[11px] text-slate-600 leading-snug line-clamp-2">
-                        {state.summary}
-                      </p>
-                    )}
-                  </div>
-                )
-              })}
+                  )
+                })}
+              </div>
             </div>
           </div>
 
-          {/* Scrollable Extracted Document Fields Preview */}
-          <div className="flex-1 min-h-0 flex flex-col rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+          {/* Extracted Document Fields */}
+          <div className="flex-1 min-h-0 flex flex-col rounded-lg border border-[#E5E7EB] bg-white shadow-xs overflow-hidden">
             <button
               type="button"
               onClick={() => setExtractedExpanded((v) => !v)}
-              className="shrink-0 flex w-full items-center justify-between border-b border-slate-100 px-4 py-2.5 text-left hover:bg-slate-50"
+              className="shrink-0 flex w-full items-center justify-between border-b border-[#E5E7EB] px-4 py-2.5 text-left hover:bg-gray-50"
             >
               <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#111827]">
                   Extracted Document Fields
                 </h3>
-                <p className="text-[11px] text-slate-500">
-                  Native Gemini multimodal structured output
-                </p>
+                <p className="text-[11px] text-[#6B7280]">Structured multimodal output</p>
               </div>
               {extractedExpanded ? (
-                <ChevronDown className="h-4 w-4 text-slate-500" />
+                <ChevronDown className="h-4 w-4 text-[#6B7280]" />
               ) : (
-                <ChevronRight className="h-4 w-4 text-slate-500" />
+                <ChevronRight className="h-4 w-4 text-[#6B7280]" />
               )}
             </button>
 
@@ -1477,18 +1524,18 @@ export default function VendorPortal() {
                 {[
                   {
                     slot: 'tax_cert',
-                    title: 'Tax Certificate',
-                    expect: 'Entity Name, Trade/DBA, GSTIN / EIN',
+                    title: 'tax_cert',
+                    expect: 'entity_name, trade_name, tax_id',
                   },
                   {
                     slot: 'bank_proof',
-                    title: 'Bank Proof',
-                    expect: 'Account Holder, Account #, IFSC / Routing',
+                    title: 'bank_proof',
+                    expect: 'account_holder_name, account_number, bank_code',
                   },
                   {
                     slot: 'compliance_doc',
-                    title: 'Compliance Cert',
-                    expect: 'Certified Entity, Standard, Expiry Date',
+                    title: 'compliance_doc',
+                    expect: 'entity_name, expiry_date',
                   },
                 ].map(({ slot, title, expect }) => {
                   const doc = extractedData[slot]
@@ -1497,76 +1544,78 @@ export default function VendorPortal() {
                     return (
                       <div
                         key={slot}
-                        className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-3 py-2 text-xs"
+                        className="rounded-md border border-dashed border-[#E5E7EB] bg-[#F8F9FA] px-3 py-2 text-xs"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="font-semibold text-slate-700">{title}</span>
-                          <span className="text-[10px] font-medium text-slate-400">
-                            {attached ? `Attached: ${attached.name}` : 'Awaiting upload'}
+                          <span className="font-mono font-medium text-[#111827]">{title}</span>
+                          <span className="font-mono text-[10px] text-[#6B7280]">
+                            {attached ? attached.name : 'awaiting_file'}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-slate-400">Extracts: {expect}</p>
+                        <p className="mt-0.5 font-mono text-[10px] text-[#6B7280]">{expect}</p>
                       </div>
                     )
                   }
                   return (
                     <div
                       key={slot}
-                      className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs space-y-1"
+                      className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5 text-xs space-y-1"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-bold uppercase tracking-wide text-slate-700 text-[11px]">
+                        <span className="font-mono font-semibold text-[#111827] text-[11px]">
                           {title}
                         </span>
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
                             doc.matches_expected_type
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-rose-100 text-rose-800'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-rose-200 bg-rose-50 text-rose-700'
                           }`}
                         >
                           {doc.classified_type} ({Math.round((doc.confidence || 0) * 100)}%)
                         </span>
                       </div>
-                      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-0.5 text-[11px] text-slate-600">
+                      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-0.5 text-[11px] text-[#6B7280]">
                         {doc.entity_name && (
                           <div className="col-span-2 truncate">
-                            <span className="font-semibold text-slate-700">Entity:</span> {doc.entity_name}
+                            <span>Entity:</span>{' '}
+                            <span className="font-medium text-[#111827]">{doc.entity_name}</span>
                           </div>
                         )}
                         {doc.trade_name && (
                           <div className="col-span-2 truncate">
-                            <span className="font-semibold text-slate-700">Trade/DBA:</span> {doc.trade_name}
+                            <span>DBA:</span>{' '}
+                            <span className="font-medium text-[#111827]">{doc.trade_name}</span>
                           </div>
                         )}
                         {doc.tax_id && (
                           <div className="truncate">
-                            <span className="font-semibold text-slate-700">Tax ID:</span>{' '}
-                            <span className="font-mono">{doc.tax_id}</span>
+                            <span>Tax ID:</span>{' '}
+                            <span className="font-mono text-[#111827]">{doc.tax_id}</span>
                           </div>
                         )}
                         {doc.account_holder_name && (
                           <div className="col-span-2 truncate">
-                            <span className="font-semibold text-slate-700">Holder:</span>{' '}
-                            {doc.account_holder_name}
+                            <span>Holder:</span>{' '}
+                            <span className="font-medium text-[#111827]">{doc.account_holder_name}</span>
                           </div>
                         )}
                         {doc.account_number && (
                           <div className="truncate">
-                            <span className="font-semibold text-slate-700">Acct #:</span>{' '}
-                            <span className="font-mono">{doc.account_number}</span>
+                            <span>Acct #:</span>{' '}
+                            <span className="font-mono text-[#111827]">{doc.account_number}</span>
                           </div>
                         )}
                         {doc.bank_code && (
                           <div className="truncate">
-                            <span className="font-semibold text-slate-700">Code:</span>{' '}
-                            <span className="font-mono">{doc.bank_code}</span>
+                            <span>Code:</span>{' '}
+                            <span className="font-mono text-[#111827]">{doc.bank_code}</span>
                           </div>
                         )}
                         {doc.expiry_date && (
                           <div className="truncate">
-                            <span className="font-semibold text-slate-700">Expiry:</span>{' '}
-                            <span className="font-mono">{doc.expiry_date}</span>
+                            <span>Expiry:</span>{' '}
+                            <span className="font-mono tabular-nums text-[#111827]">{doc.expiry_date}</span>
                           </div>
                         )}
                       </div>

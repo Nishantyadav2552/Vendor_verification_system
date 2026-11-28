@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
-import { ShieldCheck, Building2, ClipboardCheck, Wifi, WifiOff, AlertCircle } from 'lucide-react'
+import { ShieldCheck, Building2, ClipboardCheck } from 'lucide-react'
 import { getHealth } from '../api'
 
 export default function Navbar() {
@@ -36,100 +36,99 @@ export default function Navbar() {
       return (
         <span
           title="Backend API unreachable"
-          className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700"
+          className="inline-flex items-center gap-1.5 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700"
         >
-          <WifiOff className="h-3.5 w-3.5" />
+          <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />
           API Offline
         </span>
       )
     }
     if (!health) {
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-          Checking API...
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-500">
+          <span className="h-1.5 w-1.5 rounded-full bg-gray-400" />
+          Checking
         </span>
       )
     }
     if (!health.supabase_configured || !health.gemini_configured) {
       const missing = [
         !health.supabase_configured && 'Supabase',
-        !health.gemini_configured && 'Gemini API',
+        !health.gemini_configured && 'Gemini',
       ]
         .filter(Boolean)
         .join(' & ')
       return (
         <span
           title={`Missing backend configuration: ${missing}`}
-          className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800"
+          className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700"
         >
-          <AlertCircle className="h-3.5 w-3.5" />
-          Missing {missing} Key
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
+          Missing {missing}
         </span>
       )
     }
     return (
       <span
         title={`Connected to ${health.model}`}
-        className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700"
+        className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700"
       >
-        <Wifi className="h-3.5 w-3.5" />
-        Agent Ready
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+        System Online
       </span>
     )
   }
 
   return (
-    <header className="shrink-0 z-30 border-b border-slate-200 bg-white">
+    <header className="shrink-0 z-30 border-b border-[#E5E7EB] bg-white">
       <div className="flex h-14 w-full items-center justify-between px-4 sm:px-6">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white shadow-sm">
+        {/* Left: Subtle brand wordmark */}
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#111827] text-white">
             <ShieldCheck className="h-4 w-4" />
           </div>
-          <div className="flex items-center gap-2.5">
-            <span className="text-sm font-bold tracking-tight text-slate-900">
-              VeriFlow AI
+          <div className="flex items-baseline gap-2">
+            <span className="text-sm font-semibold tracking-tight text-[#111827]">
+              VeriFlow
             </span>
-            <span className="hidden rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-700 sm:inline-block">
-              Hybrid LangGraph
-            </span>
-            <span className="hidden text-xs text-slate-400 md:inline-block">
-              • Vendor Onboarding & Compliance Verification
+            <span className="hidden text-xs text-[#6B7280] sm:inline-block">
+              Vendor Compliance Ops
             </span>
           </div>
         </div>
 
-        <nav className="flex items-center gap-2">
-          <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
-            <NavLink
-              to="/vendor"
-              className={({ isActive }) =>
-                `inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all ${
-                  isActive
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`
-              }
-            >
-              <Building2 className="h-3.5 w-3.5" />
-              <span>Vendor Portal</span>
-            </NavLink>
-            <NavLink
-              to="/reviewer"
-              className={({ isActive }) =>
-                `inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all ${
-                  isActive
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`
-              }
-            >
-              <ClipboardCheck className="h-3.5 w-3.5" />
-              <span>Reviewer Dashboard</span>
-            </NavLink>
-          </div>
-
-          <div className="hidden md:block pl-1">{renderHealthPill()}</div>
+        {/* Center: Segmented navigation toggle */}
+        <nav className="flex rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-0.5">
+          <NavLink
+            to="/vendor"
+            className={({ isActive }) =>
+              `inline-flex items-center gap-1.5 rounded px-3 py-1 text-xs font-medium transition-colors ${
+                isActive
+                  ? 'bg-white text-[#111827] shadow-xs border border-[#E5E7EB]'
+                  : 'text-[#6B7280] hover:text-[#111827] border border-transparent'
+              }`
+            }
+          >
+            <Building2 className="h-3.5 w-3.5" />
+            <span>Vendor Portal</span>
+          </NavLink>
+          <NavLink
+            to="/reviewer"
+            className={({ isActive }) =>
+              `inline-flex items-center gap-1.5 rounded px-3 py-1 text-xs font-medium transition-colors ${
+                isActive
+                  ? 'bg-white text-[#111827] shadow-xs border border-[#E5E7EB]'
+                  : 'text-[#6B7280] hover:text-[#111827] border border-transparent'
+              }`
+            }
+          >
+            <ClipboardCheck className="h-3.5 w-3.5" />
+            <span>Reviewer Dashboard</span>
+          </NavLink>
         </nav>
+
+        {/* Right: System status indicator */}
+        <div className="flex items-center gap-2">{renderHealthPill()}</div>
       </div>
     </header>
   )
