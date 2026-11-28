@@ -521,7 +521,7 @@ export default function ReviewerDashboard() {
   }
 
   return (
-    <div className="mx-auto flex h-full max-w-[1440px] flex-col gap-3 px-4 py-3 sm:px-6 lg:overflow-hidden">
+    <div className="flex h-full w-full flex-col gap-3 px-4 py-3 sm:px-6 lg:overflow-hidden">
       {/* Compact Header + KPI Summary Strip */}
       <div className="shrink-0 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <div className="col-span-2 lg:col-span-1 flex flex-col justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
