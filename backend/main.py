@@ -6,10 +6,10 @@ from typing import Any, Optional
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from agent import run_verification_workflow
-from db import ConfigurationError, db_client
+from db import ConfigurationError, db_client, get_onboarding_session_by_vendor
 from schemas import OverrideRequest, VendorSessionRequest
 
 load_dotenv()
@@ -178,22 +178,62 @@ async def create_or_resume_session(req: VendorSessionRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="vendor_id is required.")
 
     try:
+        finalized = db_client.get_finalized_ticket_for_vendor(vendor_id)
+        if finalized:
+            messages = db_client.get_chat_messages(finalized["id"])
+            audit_logs = db_client.get_audit_logs(finalized["id"])
+            return {
+                "vendor_id": vendor_id,
+                "already_verified": True,
+                "resumed": False,
+                "ticket": finalized,
+                "messages": messages,
+                "chat_messages": messages,
+                "audit_logs": audit_logs,
+            }
+
         pending_ticket = db_client.get_latest_pending_ticket(vendor_id)
         if pending_ticket:
             messages = db_client.get_chat_messages(pending_ticket["id"])
             audit_logs = db_client.get_audit_logs(pending_ticket["id"])
             return {
                 "vendor_id": vendor_id,
+                "already_verified": False,
                 "resumed": True,
                 "ticket": pending_ticket,
                 "messages": messages,
+                "chat_messages": messages,
                 "audit_logs": audit_logs,
             }
+
+        draft_sess = get_onboarding_session_by_vendor(vendor_id)
+        if draft_sess and draft_sess.get("status") == "PENDING":
+            return {
+                "vendor_id": vendor_id,
+                "already_verified": False,
+                "resumed": True,
+                "ticket": {
+                    "id": draft_sess["session_id"],
+                    "ticket_code": None,
+                    "vendor_id": vendor_id,
+                    "status": "PENDING",
+                    "risk_level": "LOW",
+                    "submitted_data": draft_sess.get("submitted_data") or {},
+                    "extracted_data": draft_sess.get("extracted_data") or {},
+                    "clarification_round": draft_sess.get("clarification_round", 0),
+                },
+                "messages": draft_sess.get("buffered_messages") or [],
+                "chat_messages": draft_sess.get("buffered_messages") or [],
+                "audit_logs": draft_sess.get("buffered_logs") or [],
+            }
+
         return {
             "vendor_id": vendor_id,
+            "already_verified": False,
             "resumed": False,
             "ticket": None,
             "messages": [],
+            "chat_messages": [],
             "audit_logs": [],
         }
     except ConfigurationError as exc:
@@ -214,9 +254,29 @@ async def submit_vendor_onboarding(
     tax_cert: UploadFile = File(...),
     bank_proof: UploadFile = File(...),
     compliance_doc: UploadFile = File(...),
-) -> StreamingResponse:
-    if not vendor_id.strip() or not legal_name.strip():
+):
+    clean_vendor_id = vendor_id.strip()
+    if not clean_vendor_id or not legal_name.strip():
         raise HTTPException(status_code=400, detail="vendor_id and legal_name are required.")
+
+    try:
+        finalized = db_client.get_finalized_ticket_for_vendor(clean_vendor_id)
+        if finalized:
+            messages = db_client.get_chat_messages(finalized["id"])
+            audit_logs = db_client.get_audit_logs(finalized["id"])
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "vendor_id": clean_vendor_id,
+                    "already_verified": True,
+                    "ticket": finalized,
+                    "messages": messages,
+                    "chat_messages": messages,
+                    "audit_logs": audit_logs,
+                },
+            )
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     files = {
         "tax_cert": await _read_and_validate_file(tax_cert, "tax_cert"),
@@ -235,7 +295,7 @@ async def submit_vendor_onboarding(
 
     initial_state = {
         "mode": "submit",
-        "vendor_id": vendor_id.strip(),
+        "vendor_id": clean_vendor_id,
         "submitted_data": submitted_data,
         "files": files,
     }

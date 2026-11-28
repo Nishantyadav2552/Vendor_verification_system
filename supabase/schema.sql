@@ -101,7 +101,16 @@ INSERT INTO public.watchlist (entity_name, tax_id, bank_account, reason) VALUES
         'Internal Fraud Blocklist: Repeated submission of forged tax certificates.'
     );
 
--- 5. Storage bucket: vendor-docs
+-- 5. Parsed Documents Cache (SHA-256 deduplication to avoid re-parsing identical files)
+CREATE TABLE IF NOT EXISTS public.parsed_documents_cache (
+    file_hash TEXT PRIMARY KEY,
+    doc_type TEXT NOT NULL,
+    extracted_data JSONB NOT NULL DEFAULT '{}'::jsonb,
+    model_used TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 6. Storage bucket: vendor-docs
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('vendor-docs', 'vendor-docs', false)
 ON CONFLICT (id) DO NOTHING;

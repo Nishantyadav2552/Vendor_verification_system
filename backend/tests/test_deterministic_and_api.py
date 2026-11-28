@@ -12,11 +12,13 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from agent import run_verification_workflow  # noqa: E402
 import main as main_module  # noqa: E402
+from db import IN_MEMORY_SESSIONS  # noqa: E402
 from tools import (  # noqa: E402
     _circuit_breaker_trips,
     call_gemini_with_retry,
     check_document_expiry,
     check_duplicates_watchlist,
+    parse_and_classify_doc,
     validate_jurisdiction_format,
 )
 
@@ -26,11 +28,33 @@ class FakeDB:
         self.tickets = {}
         self.messages = []
         self.audit_logs = []
+        self.doc_cache = {}
 
     def is_configured(self):
         return True
 
-    def create_ticket(self, vendor_id, submitted_data, status="IN_PROGRESS", risk_level="LOW"):
+    def get_cached_parsed_doc(self, file_hash):
+        return self.doc_cache.get(file_hash)
+
+    def save_cached_parsed_doc(self, file_hash, doc_type, extracted_data, model_used):
+        self.doc_cache[file_hash] = {
+            "file_hash": file_hash,
+            "doc_type": doc_type,
+            "extracted_data": extracted_data,
+            "model_used": model_used,
+        }
+
+    def create_ticket(
+        self,
+        vendor_id,
+        submitted_data,
+        status="IN_PROGRESS",
+        risk_level="LOW",
+        extracted_data=None,
+        agent_reasoning="",
+        vendor_email_draft="",
+        clarification_round=0,
+    ):
         tid = f"ticket-{len(self.tickets) + 1}"
         row = {
             "id": tid,
@@ -39,18 +63,24 @@ class FakeDB:
             "status": status,
             "risk_level": risk_level,
             "submitted_data": submitted_data,
-            "extracted_data": {},
-            "agent_reasoning": "",
-            "vendor_email_draft": "",
-            "clarification_round": 0,
+            "extracted_data": extracted_data or {},
+            "agent_reasoning": agent_reasoning,
+            "vendor_email_draft": vendor_email_draft,
+            "clarification_round": clarification_round,
             "created_at": "2026-11-28T10:00:00Z",
         }
         self.tickets[tid] = row
         return row
 
+    def get_finalized_ticket_for_vendor(self, vendor_id):
+        for row in reversed(list(self.tickets.values())):
+            if row["vendor_id"] == vendor_id and row["status"] in ("APPROVED", "REJECTED"):
+                return row
+        return None
+
     def get_latest_pending_ticket(self, vendor_id):
         for row in reversed(list(self.tickets.values())):
-            if row["vendor_id"] == vendor_id and row["status"] in ("PENDING", "IN_PROGRESS"):
+            if row["vendor_id"] == vendor_id and row["status"] == "PENDING":
                 return row
         return None
 
@@ -115,8 +145,10 @@ class FakeDB:
             ]
         return []
 
-    def query_duplicate_tickets(self, tax_id: str, bank_account: str, exclude_ticket_id=None):
-        if bank_account == "999988887777":
+    def query_duplicate_tickets(
+        self, tax_id: str, bank_account: str, exclude_ticket_id=None, exclude_vendor_id=None
+    ):
+        if bank_account == "999988887777" and exclude_vendor_id != "VND-OTHER":
             return [
                 {
                     "ticket_id": "t-prev",
@@ -171,7 +203,7 @@ def _fake_parse_valid(_bytes, _mime, expected):
     }
 
 
-def _fake_parse_batch(doc_files):
+def _fake_parse_batch(doc_files, db=None):
     return {slot: _fake_parse_valid(b"", "", slot) for slot in doc_files}
 
 
@@ -234,6 +266,44 @@ def test_check_duplicates_watchlist():
 def test_gemini_retry_on_503():
     _circuit_breaker_trips.clear()
 
+
+def test_document_parsing_cache():
+    fake_db = FakeDB()
+    calls = {"count": 0}
+
+    class FakeResp:
+        def __init__(self, payload):
+            self.parsed = None
+            self.text = json.dumps(payload)
+
+    def fake_call_gemini(*args, **kwargs):
+        calls["count"] += 1
+        return FakeResp(
+            {
+                "classified_type": "tax_cert",
+                "expected_type": "tax_cert",
+                "matches_expected_type": True,
+                "entity_name": "NovaGrid Systems Pvt Ltd",
+                "tax_id": "29AABCN4821K1Z9",
+                "confidence": 0.99,
+                "notes": "GST cert",
+            }
+        )
+
+    with (
+        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
+        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
+    ):
+        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r1["cache_hit"] is False
+        assert calls["count"] == 1
+
+        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
+        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r2["cache_hit"] is True
+        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
+        assert calls["count"] == 1
+
     class FakeModels:
         def __init__(self, fail_models):
             self.calls = 0
@@ -265,6 +335,44 @@ def test_gemini_retry_on_503():
     with patch("tools.time.sleep", side_effect=lambda d: sleep_delays.append(d)):
         # 1. Recovers on primary after 1 fast retry (1s delay)
         _circuit_breaker_trips.clear()
+
+
+def test_document_parsing_cache():
+    fake_db = FakeDB()
+    calls = {"count": 0}
+
+    class FakeResp:
+        def __init__(self, payload):
+            self.parsed = None
+            self.text = json.dumps(payload)
+
+    def fake_call_gemini(*args, **kwargs):
+        calls["count"] += 1
+        return FakeResp(
+            {
+                "classified_type": "tax_cert",
+                "expected_type": "tax_cert",
+                "matches_expected_type": True,
+                "entity_name": "NovaGrid Systems Pvt Ltd",
+                "tax_id": "29AABCN4821K1Z9",
+                "confidence": 0.99,
+                "notes": "GST cert",
+            }
+        )
+
+    with (
+        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
+        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
+    ):
+        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r1["cache_hit"] is False
+        assert calls["count"] == 1
+
+        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
+        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r2["cache_hit"] is True
+        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
+        assert calls["count"] == 1
         c1 = FakeClient({"primary": 1})
         res = call_gemini_with_retry(c1, "gemini-3.5-flash-lite", ["hi"], None, max_retries=1)
         assert res == {"ok": True, "model": "gemini-3.5-flash-lite"}
@@ -273,6 +381,44 @@ def test_gemini_retry_on_503():
 
         # 2. Fast Failover on primary (1 retry after 1s -> falls back to gemini-3.6-flash and trips circuit breaker)
         _circuit_breaker_trips.clear()
+
+
+def test_document_parsing_cache():
+    fake_db = FakeDB()
+    calls = {"count": 0}
+
+    class FakeResp:
+        def __init__(self, payload):
+            self.parsed = None
+            self.text = json.dumps(payload)
+
+    def fake_call_gemini(*args, **kwargs):
+        calls["count"] += 1
+        return FakeResp(
+            {
+                "classified_type": "tax_cert",
+                "expected_type": "tax_cert",
+                "matches_expected_type": True,
+                "entity_name": "NovaGrid Systems Pvt Ltd",
+                "tax_id": "29AABCN4821K1Z9",
+                "confidence": 0.99,
+                "notes": "GST cert",
+            }
+        )
+
+    with (
+        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
+        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
+    ):
+        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r1["cache_hit"] is False
+        assert calls["count"] == 1
+
+        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
+        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r2["cache_hit"] is True
+        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
+        assert calls["count"] == 1
         sleep_delays.clear()
         c2 = FakeClient({"primary": 10, "fallback": False})
         res_fb = call_gemini_with_retry(
@@ -298,6 +444,44 @@ def test_gemini_retry_on_503():
 
         # 4. Smart 429 Daily Quota handling: zero retry delay, switches immediately to fallback!
         _circuit_breaker_trips.clear()
+
+
+def test_document_parsing_cache():
+    fake_db = FakeDB()
+    calls = {"count": 0}
+
+    class FakeResp:
+        def __init__(self, payload):
+            self.parsed = None
+            self.text = json.dumps(payload)
+
+    def fake_call_gemini(*args, **kwargs):
+        calls["count"] += 1
+        return FakeResp(
+            {
+                "classified_type": "tax_cert",
+                "expected_type": "tax_cert",
+                "matches_expected_type": True,
+                "entity_name": "NovaGrid Systems Pvt Ltd",
+                "tax_id": "29AABCN4821K1Z9",
+                "confidence": 0.99,
+                "notes": "GST cert",
+            }
+        )
+
+    with (
+        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
+        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
+    ):
+        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r1["cache_hit"] is False
+        assert calls["count"] == 1
+
+        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
+        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r2["cache_hit"] is True
+        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
+        assert calls["count"] == 1
         sleep_delays.clear()
         c_daily = FakeClient({"daily_quota": True, "fallback": False})
         res_daily = call_gemini_with_retry(
@@ -309,6 +493,44 @@ def test_gemini_retry_on_503():
 
         # 5. Primary and all fallbacks fail -> clean RuntimeError
         _circuit_breaker_trips.clear()
+
+
+def test_document_parsing_cache():
+    fake_db = FakeDB()
+    calls = {"count": 0}
+
+    class FakeResp:
+        def __init__(self, payload):
+            self.parsed = None
+            self.text = json.dumps(payload)
+
+    def fake_call_gemini(*args, **kwargs):
+        calls["count"] += 1
+        return FakeResp(
+            {
+                "classified_type": "tax_cert",
+                "expected_type": "tax_cert",
+                "matches_expected_type": True,
+                "entity_name": "NovaGrid Systems Pvt Ltd",
+                "tax_id": "29AABCN4821K1Z9",
+                "confidence": 0.99,
+                "notes": "GST cert",
+            }
+        )
+
+    with (
+        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
+        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
+    ):
+        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r1["cache_hit"] is False
+        assert calls["count"] == 1
+
+        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
+        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r2["cache_hit"] is True
+        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
+        assert calls["count"] == 1
         sleep_delays.clear()
         c3 = FakeClient({"primary": 10, "fallback": True})
         try:
@@ -321,6 +543,44 @@ def test_gemini_retry_on_503():
             assert "Edit & Retry" in str(exc)
 
     _circuit_breaker_trips.clear()
+
+
+def test_document_parsing_cache():
+    fake_db = FakeDB()
+    calls = {"count": 0}
+
+    class FakeResp:
+        def __init__(self, payload):
+            self.parsed = None
+            self.text = json.dumps(payload)
+
+    def fake_call_gemini(*args, **kwargs):
+        calls["count"] += 1
+        return FakeResp(
+            {
+                "classified_type": "tax_cert",
+                "expected_type": "tax_cert",
+                "matches_expected_type": True,
+                "entity_name": "NovaGrid Systems Pvt Ltd",
+                "tax_id": "29AABCN4821K1Z9",
+                "confidence": 0.99,
+                "notes": "GST cert",
+            }
+        )
+
+    with (
+        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
+        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
+    ):
+        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r1["cache_hit"] is False
+        assert calls["count"] == 1
+
+        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
+        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
+        assert r2["cache_hit"] is True
+        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
+        assert calls["count"] == 1
 
 
 async def test_langgraph_all_scenarios():
@@ -489,7 +749,7 @@ async def test_langgraph_all_scenarios():
         )
         assert res1["routing_outcome"] == "CLARIFY"
         assert res1["fix_widget"]["widget_type"] == "edit_fields"
-        tid = res1["ticket_id"]
+        tid = res1.get("session_id") or res1.get("ticket_id")
 
         # Resume with valid GSTIN & IFSC; verify only affected tools run (no parse_* re-runs)
         events_jur2 = []
@@ -532,7 +792,7 @@ async def test_langgraph_all_scenarios():
             }
         return _fake_parse_valid(b, m, expected)
 
-    def fake_parse_wrong_comp_batch(doc_files):
+    def fake_parse_wrong_comp_batch(doc_files, db=None):
         return {slot: fake_parse_wrong_comp(b"", "", slot) for slot in doc_files}
 
     events_exp = []
@@ -576,7 +836,7 @@ async def test_langgraph_all_scenarios():
         res_skip = await run_verification_workflow(
             {
                 "mode": "clarify",
-                "ticket_id": res_w["ticket_id"],
+                "ticket_id": res_w.get("session_id") or res_w.get("ticket_id"),
                 "vendor_id": "VND-KINETIX-04",
                 "files": {},
                 "clarification_payload": {"field_updates": {}, "explanation": "", "skip": True},
@@ -636,7 +896,7 @@ async def test_langgraph_all_scenarios():
         res_dba2 = await run_verification_workflow(
             {
                 "mode": "clarify",
-                "ticket_id": res_dba1["ticket_id"],
+                "ticket_id": res_dba1.get("session_id") or res_dba1.get("ticket_id"),
                 "vendor_id": "VND-CLOUDSPARK-05",
                 "files": {},
                 "clarification_payload": {
@@ -687,7 +947,7 @@ async def test_langgraph_all_scenarios():
             db=fake_db,
         )
         assert r0["routing_outcome"] == "CLARIFY"
-        tid_cap = r0["ticket_id"]
+        tid_cap = r0.get("session_id") or r0.get("ticket_id")
 
         # Round 1 still invalid -> still CLARIFY
         r1 = await run_verification_workflow(
@@ -805,31 +1065,33 @@ async def test_fastapi_endpoints_with_asgi():
             assert sub.status_code == 200
             assert "event: clarification_needed" in sub.text
 
-            # 5. Resume session now finds PENDING ticket
+            # 5. Resume session now finds in-memory PENDING clarification session (no DB ticket yet!)
+            assert len(fake_db.tickets) == 0, "Deferred ticket creation: no DB ticket before finalization"
             s2 = await client.post("/api/vendor/session", json={"vendor_id": "VND-API-01"})
             assert s2.status_code == 200
             assert s2.json()["resumed"] is True
-            tid = s2.json()["ticket"]["id"]
+            session_or_tid = s2.json()["ticket"]["id"]
 
             # 6. Clarify endpoint with invalid JSON -> 400
             bad_cl = await client.post(
                 "/api/vendor/clarify",
-                data={"ticket_id": tid, "vendor_id": "VND-API-01", "field_updates": "{not-json"},
+                data={"ticket_id": session_or_tid, "vendor_id": "VND-API-01", "field_updates": "{not-json"},
             )
             assert bad_cl.status_code == 400
 
-            # 7. Clarify endpoint skip=true -> SSE ticket_generated (PENDING)
+            # 7. Clarify endpoint skip=true -> SSE ticket_generated (PENDING) & persists DB ticket
             cl = await client.post(
                 "/api/vendor/clarify",
-                data={"ticket_id": tid, "vendor_id": "VND-API-01", "skip": "true"},
+                data={"ticket_id": session_or_tid, "vendor_id": "VND-API-01", "skip": "true"},
             )
             assert cl.status_code == 200
             assert "event: ticket_generated" in cl.text
 
-            # 8. List & filter tickets
+            # 8. List & filter tickets (now persisted!)
             lst = await client.get("/api/tickets?status=PENDING&risk_level=LOW")
             assert lst.status_code == 200
             assert len(lst.json()["tickets"]) == 1
+            tid = lst.json()["tickets"][0]["id"]
 
             # 9. Get ticket detail
             det = await client.get(f"/api/tickets/{tid}")
@@ -861,6 +1123,32 @@ async def test_fastapi_endpoints_with_asgi():
             assert ov.json()["ticket"]["status"] == "APPROVED"
             assert ov.json()["audit_log"]["actor"] == "human_reviewer"
             assert ov.json()["audit_log"]["action"] == "override"
+
+            # 10b. Re-verifying completed vendor_id returns already_verified=true without running workflow
+            s_done = await client.post("/api/vendor/session", json={"vendor_id": "VND-API-01"})
+            assert s_done.status_code == 200
+            assert s_done.json()["already_verified"] is True
+            assert s_done.json()["ticket"]["id"] == tid
+
+            sub_done = await client.post(
+                "/api/vendor/submit",
+                data={
+                    "vendor_id": "VND-API-01",
+                    "legal_name": "CloudSpark",
+                    "country": "India",
+                    "tax_id": "29AAACC5519R1Z8",
+                    "bank_account": "771829304857",
+                    "bank_code": "KKBK0000421",
+                },
+                files={
+                    "tax_cert": ("tax.pdf", b"%PDF", "application/pdf"),
+                    "bank_proof": ("bank.pdf", b"%PDF", "application/pdf"),
+                    "compliance_doc": ("iso.pdf", b"%PDF", "application/pdf"),
+                },
+            )
+            assert sub_done.status_code == 200
+            assert sub_done.json()["already_verified"] is True
+            assert sub_done.json()["ticket"]["id"] == tid
 
     # 11. Graceful error handling when GEMINI_API_KEY is missing on /api/vendor/submit
     with (
@@ -897,10 +1185,12 @@ async def run_all_async():
 
 
 if __name__ == "__main__":
+    IN_MEMORY_SESSIONS.clear()
     test_validate_jurisdiction_india()
     test_validate_jurisdiction_us()
     test_check_document_expiry()
     test_check_duplicates_watchlist()
     test_gemini_retry_on_503()
+    test_document_parsing_cache()
     asyncio.run(run_all_async())
     print("ALL BACKEND TESTS PASSED")

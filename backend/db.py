@@ -60,6 +60,19 @@ class DatabaseClient:
             candidate = f"VND-{year}-{seq:04d}-{suffix}"
         return candidate
 
+    def get_finalized_ticket_for_vendor(self, vendor_id: str) -> Optional[dict[str, Any]]:
+        client = self._get_client()
+        res = (
+            client.table("tickets")
+            .select("*")
+            .eq("vendor_id", vendor_id)
+            .in_("status", ["APPROVED", "REJECTED"])
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
     def get_latest_pending_ticket(self, vendor_id: str) -> Optional[dict[str, Any]]:
         client = self._get_client()
         res = (
@@ -91,6 +104,10 @@ class DatabaseClient:
         submitted_data: dict[str, Any],
         status: str = "IN_PROGRESS",
         risk_level: str = "LOW",
+        extracted_data: Optional[dict[str, Any]] = None,
+        agent_reasoning: str = "",
+        vendor_email_draft: str = "",
+        clarification_round: int = 0,
     ) -> dict[str, Any]:
         client = self._get_client()
         payload = {
@@ -99,10 +116,10 @@ class DatabaseClient:
             "status": status,
             "risk_level": risk_level,
             "submitted_data": submitted_data,
-            "extracted_data": {},
-            "agent_reasoning": "",
-            "vendor_email_draft": "",
-            "clarification_round": 0,
+            "extracted_data": extracted_data or {},
+            "agent_reasoning": agent_reasoning,
+            "vendor_email_draft": vendor_email_draft,
+            "clarification_round": clarification_round,
         }
         res = client.table("tickets").insert(payload).execute()
         return res.data[0]
@@ -236,11 +253,46 @@ class DatabaseClient:
                 hits.append({**row, "matched_on": matched_on})
         return hits
 
+    def get_cached_parsed_doc(self, file_hash: str) -> Optional[dict[str, Any]]:
+        try:
+            client = self._get_client()
+            res = (
+                client.table("parsed_documents_cache")
+                .select("*")
+                .eq("file_hash", file_hash)
+                .limit(1)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception:
+            return None
+
+    def save_cached_parsed_doc(
+        self,
+        file_hash: str,
+        doc_type: str,
+        extracted_data: dict[str, Any],
+        model_used: str,
+    ) -> None:
+        try:
+            client = self._get_client()
+            client.table("parsed_documents_cache").upsert(
+                {
+                    "file_hash": file_hash,
+                    "doc_type": doc_type,
+                    "extracted_data": extracted_data,
+                    "model_used": model_used,
+                }
+            ).execute()
+        except Exception:
+            pass
+
     def query_duplicate_tickets(
         self,
         tax_id: str,
         bank_account: str,
         exclude_ticket_id: Optional[str] = None,
+        exclude_vendor_id: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         client = self._get_client()
         res = (
@@ -256,6 +308,8 @@ class DatabaseClient:
         duplicates: list[dict[str, Any]] = []
         for row in rows:
             if exclude_ticket_id and row.get("id") == exclude_ticket_id:
+                continue
+            if exclude_vendor_id and row.get("vendor_id") == exclude_vendor_id:
                 continue
             sub = row.get("submitted_data") or {}
             sub_tax = str(sub.get("tax_id") or "").strip().upper()
@@ -306,3 +360,26 @@ class DatabaseClient:
 
 
 db_client = DatabaseClient()
+
+# Lightweight in-memory onboarding session store (holds in-progress draft state
+# until verification completes and the official ticket is persisted).
+IN_MEMORY_SESSIONS: dict[str, dict[str, Any]] = {}
+
+
+def save_onboarding_session(session_id: str, session_data: dict[str, Any]) -> None:
+    IN_MEMORY_SESSIONS[session_id] = session_data
+
+
+def get_onboarding_session(session_id: str) -> Optional[dict[str, Any]]:
+    return IN_MEMORY_SESSIONS.get(session_id)
+
+
+def get_onboarding_session_by_vendor(vendor_id: str) -> Optional[dict[str, Any]]:
+    for sess in reversed(list(IN_MEMORY_SESSIONS.values())):
+        if sess.get("vendor_id") == vendor_id:
+            return sess
+    return None
+
+
+def delete_onboarding_session(session_id: str) -> None:
+    IN_MEMORY_SESSIONS.pop(session_id, None)

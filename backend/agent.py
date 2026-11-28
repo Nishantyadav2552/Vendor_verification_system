@@ -1,10 +1,17 @@
 import asyncio
 import json
 from typing import Any, Awaitable, Callable, Optional, TypedDict
+from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 
-from db import DatabaseClient, db_client
+from db import (
+    DatabaseClient,
+    db_client,
+    delete_onboarding_session,
+    get_onboarding_session,
+    save_onboarding_session,
+)
 from tools import (
     check_document_expiry,
     check_duplicates_watchlist,
@@ -30,8 +37,9 @@ TOOL_LABELS = {
 
 class OnboardingState(TypedDict, total=False):
     mode: str  # "submit" | "clarify"
-    ticket_id: str
-    ticket_code: str
+    session_id: str
+    ticket_id: Optional[str]
+    ticket_code: Optional[str]
     vendor_id: str
     submitted_data: dict[str, Any]
     files: dict[str, dict[str, Any]]
@@ -41,6 +49,8 @@ class OnboardingState(TypedDict, total=False):
     clarification_payload: Optional[dict[str, Any]]
     affected_tools: list[str]
     skip_requested: bool
+    buffered_messages: list[dict[str, Any]]
+    buffered_logs: list[dict[str, Any]]
     routing_outcome: str  # "APPROVED" | "REJECTED" | "CLARIFY" | "PENDING"
     risk_level: str  # "LOW" | "MEDIUM" | "HIGH"
     fix_widget: Optional[dict[str, Any]]
@@ -279,20 +289,14 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         files = state.get("files") or {}
 
         if mode == "submit":
-            ticket = db.create_ticket(
-                vendor_id=vendor_id,
-                submitted_data=submitted_data,
-                status="IN_PROGRESS",
-                risk_level="LOW",
-            )
-            ticket_id = ticket["id"]
-            ticket_code = ticket["ticket_code"]
+            session_id = state.get("session_id") or str(uuid4())
 
             await emit(
                 "session_info",
                 {
-                    "ticket_id": ticket_id,
-                    "ticket_code": ticket_code,
+                    "session_id": session_id,
+                    "ticket_id": session_id,
+                    "ticket_code": None,
                     "clarification_round": 0,
                 },
             )
@@ -300,7 +304,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 "status_update",
                 {
                     "status": "IN_PROGRESS",
-                    "message": f"Ticket {ticket_code} created. Uploading documents to secure storage...",
+                    "message": "Session started. Uploading documents to secure storage...",
                 },
             )
 
@@ -311,7 +315,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                     path = await asyncio.to_thread(
                         db.upload_document,
                         vendor_id,
-                        ticket_id,
+                        session_id,
                         slot,
                         f["filename"],
                         f["bytes"],
@@ -320,21 +324,36 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                     uploaded_paths[slot] = path
 
             submitted_data["uploaded_files"] = uploaded_paths
-            db.update_ticket(ticket_id, {"submitted_data": submitted_data})
 
-            db.add_chat_message(
-                ticket_id=ticket_id,
-                sender="vendor",
-                message_type="form_card",
-                content={
-                    "submitted_data": {
-                        k: v for k, v in submitted_data.items() if k != "uploaded_files"
+            buffered_messages = [
+                {
+                    "sender": "vendor",
+                    "message_type": "form_card",
+                    "content": {
+                        "submitted_data": {
+                            k: v for k, v in submitted_data.items() if k != "uploaded_files"
+                        },
+                        "files": {
+                            slot: files[slot]["filename"]
+                            for slot in ("tax_cert", "bank_proof", "compliance_doc")
+                            if slot in files
+                        },
                     },
-                    "files": {
-                        slot: files[slot]["filename"]
-                        for slot in ("tax_cert", "bank_proof", "compliance_doc")
-                        if slot in files
-                    },
+                }
+            ]
+
+            save_onboarding_session(
+                session_id,
+                {
+                    "session_id": session_id,
+                    "vendor_id": vendor_id,
+                    "submitted_data": submitted_data,
+                    "extracted_data": {},
+                    "tool_results": {},
+                    "clarification_round": 0,
+                    "buffered_messages": buffered_messages,
+                    "buffered_logs": [],
+                    "status": "IN_PROGRESS",
                 },
             )
 
@@ -348,31 +367,49 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 "cross_verify_fields",
             ]
             return {
-                "ticket_id": ticket_id,
-                "ticket_code": ticket_code,
+                "session_id": session_id,
+                "ticket_id": None,
+                "ticket_code": None,
                 "submitted_data": submitted_data,
                 "extracted_data": {},
                 "tool_results": {},
                 "clarification_round": 0,
                 "affected_tools": affected_tools,
                 "skip_requested": False,
+                "buffered_messages": buffered_messages,
+                "buffered_logs": [],
             }
 
         # mode == "clarify"
-        ticket_id = state["ticket_id"]
-        ticket = db.get_ticket(ticket_id)
-        if not ticket:
-            raise ValueError(f"Ticket '{ticket_id}' not found.")
+        lookup_id = state.get("session_id") or state.get("ticket_id") or ""
+        draft_sess = get_onboarding_session(lookup_id)
 
-        ticket_code = ticket["ticket_code"]
-        stored_submitted = dict(ticket.get("submitted_data") or {})
-        stored_extracted_full = dict(ticket.get("extracted_data") or {})
-        stored_tool_results = dict(stored_extracted_full.get("_tool_results") or {})
-        stored_extracted = {
-            k: v for k, v in stored_extracted_full.items() if k != "_tool_results"
-        }
-
-        new_round = int(ticket.get("clarification_round") or 0) + 1
+        if draft_sess:
+            session_id = draft_sess["session_id"]
+            ticket_id = None
+            ticket_code = None
+            stored_submitted = dict(draft_sess.get("submitted_data") or {})
+            stored_extracted = dict(draft_sess.get("extracted_data") or {})
+            stored_tool_results = dict(draft_sess.get("tool_results") or {})
+            buffered_messages = list(draft_sess.get("buffered_messages") or [])
+            buffered_logs = list(draft_sess.get("buffered_logs") or [])
+            new_round = int(draft_sess.get("clarification_round") or 0) + 1
+        else:
+            ticket = db.get_ticket(lookup_id)
+            if not ticket:
+                raise ValueError(f"Onboarding session or ticket '{lookup_id}' not found.")
+            session_id = lookup_id
+            ticket_id = ticket["id"]
+            ticket_code = ticket["ticket_code"]
+            stored_submitted = dict(ticket.get("submitted_data") or {})
+            stored_extracted_full = dict(ticket.get("extracted_data") or {})
+            stored_tool_results = dict(stored_extracted_full.get("_tool_results") or {})
+            stored_extracted = {
+                k: v for k, v in stored_extracted_full.items() if k != "_tool_results"
+            }
+            buffered_messages = []
+            buffered_logs = []
+            new_round = int(ticket.get("clarification_round") or 0) + 1
         payload = state.get("clarification_payload") or {}
         skip_requested = bool(payload.get("skip", False))
 
@@ -403,7 +440,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                     path = await asyncio.to_thread(
                         db.upload_document,
                         vendor_id,
-                        ticket_id,
+                        ticket_id or session_id,
                         slot,
                         f["filename"],
                         f["bytes"],
@@ -437,20 +474,10 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             ]
             affected_tools = [t for t in canonical_order if t in set(affected_tools)]
 
-        db.update_ticket(
-            ticket_id,
-            {
-                "status": "IN_PROGRESS",
-                "submitted_data": stored_submitted,
-                "clarification_round": new_round,
-            },
-        )
-
-        db.add_chat_message(
-            ticket_id=ticket_id,
-            sender="vendor",
-            message_type="text",
-            content={
+        clarify_msg = {
+            "sender": "vendor",
+            "message_type": "text",
+            "content": {
                 "text": (
                     "I don't have this right now — please route for compliance review."
                     if skip_requested
@@ -463,12 +490,45 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                     "skip": skip_requested,
                 },
             },
-        )
+        }
+
+        if ticket_id:
+            db.update_ticket(
+                ticket_id,
+                {
+                    "status": "IN_PROGRESS",
+                    "submitted_data": stored_submitted,
+                    "clarification_round": new_round,
+                },
+            )
+            db.add_chat_message(
+                ticket_id=ticket_id,
+                sender=clarify_msg["sender"],
+                message_type=clarify_msg["message_type"],
+                content=clarify_msg["content"],
+            )
+        else:
+            buffered_messages.append(clarify_msg)
+            save_onboarding_session(
+                session_id,
+                {
+                    "session_id": session_id,
+                    "vendor_id": vendor_id,
+                    "submitted_data": stored_submitted,
+                    "extracted_data": stored_extracted,
+                    "tool_results": stored_tool_results,
+                    "clarification_round": new_round,
+                    "buffered_messages": buffered_messages,
+                    "buffered_logs": buffered_logs,
+                    "status": "IN_PROGRESS",
+                },
+            )
 
         await emit(
             "session_info",
             {
-                "ticket_id": ticket_id,
+                "session_id": session_id,
+                "ticket_id": ticket_id or session_id,
                 "ticket_code": ticket_code,
                 "clarification_round": new_round,
             },
@@ -486,6 +546,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         )
 
         return {
+            "session_id": session_id,
             "ticket_id": ticket_id,
             "ticket_code": ticket_code,
             "submitted_data": stored_submitted,
@@ -494,26 +555,54 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             "clarification_round": new_round,
             "affected_tools": affected_tools,
             "skip_requested": skip_requested,
+            "buffered_messages": buffered_messages,
+            "buffered_logs": buffered_logs,
         }
 
     async def tool_execution_node(state: OnboardingState) -> OnboardingState:
-        ticket_id = state["ticket_id"]
+        session_id = state.get("session_id") or ""
+        ticket_id = state.get("ticket_id")
         submitted_data = state["submitted_data"]
         files = state.get("files") or {}
         extracted_data = dict(state.get("extracted_data") or {})
         tool_results = dict(state.get("tool_results") or {})
         affected = state.get("affected_tools") or []
         rnd = state.get("clarification_round", 0)
+        buffered_logs = list(state.get("buffered_logs") or [])
+        buffered_messages = list(state.get("buffered_messages") or [])
 
-        async def _run_and_emit(tool_id: str, fn: Callable[[], dict[str, Any]], status_fn: Callable[[dict[str, Any]], tuple[str, str]]):
+        def _record_log(actor: str, action: str, details: dict[str, Any]) -> None:
+            if ticket_id:
+                db.add_audit_log(
+                    ticket_id=ticket_id,
+                    actor=actor,
+                    action=action,
+                    details=details,
+                )
+            else:
+                buffered_logs.append(
+                    {
+                        "actor": actor,
+                        "action": action,
+                        "details": details,
+                    }
+                )
+
+        async def _run_and_emit(
+            tool_id: str,
+            fn: Callable[[], dict[str, Any]],
+            status_fn: Callable[[dict[str, Any]], tuple[str, str]],
+        ):
             label = TOOL_LABELS[tool_id]
             await emit("tool_start", {"tool": tool_id, "label": label, "round": rnd})
             result = await asyncio.to_thread(fn)
             tool_results[tool_id] = result
             ui_status, summary = status_fn(result)
+            cache_hit = bool(result.get("cache_hit", False))
+            if cache_hit:
+                summary = f"{summary} (cache_hit: true)"
 
-            db.add_audit_log(
-                ticket_id=ticket_id,
+            _record_log(
                 actor="agent",
                 action="tool_call",
                 details={
@@ -523,6 +612,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                     "status": ui_status,
                     "summary": summary,
                     "result": result,
+                    "cache_hit": cache_hit,
                 },
             )
             await emit(
@@ -534,6 +624,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                     "summary": summary,
                     "data": result,
                     "round": rnd,
+                    "cache_hit": cache_hit,
                 },
             )
             return result
@@ -553,7 +644,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 label = TOOL_LABELS[tool_id]
                 await emit("tool_start", {"tool": tool_id, "label": label, "round": rnd})
 
-            batch_results = await asyncio.to_thread(parse_and_classify_batch_docs, batch_files)
+            batch_results = await asyncio.to_thread(parse_and_classify_batch_docs, batch_files, db)
 
             for s in slots_to_parse:
                 tool_id = f"parse_{s}"
@@ -562,13 +653,15 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 tool_results[tool_id] = res
                 extracted_data[s] = res
                 ui_status = "pass" if res.get("matches_expected_type") else "flag"
+                cache_hit = bool(res.get("cache_hit", False))
                 summary = (
                     f"Classified as {res.get('classified_type')} (confidence {int(round((res.get('confidence') or 0) * 100))}%)."
                     if res.get("matches_expected_type")
                     else f"Document mismatch: detected '{res.get('classified_type')}' instead of '{s}'."
                 )
-                db.add_audit_log(
-                    ticket_id=ticket_id,
+                if cache_hit:
+                    summary = f"{summary} (cache_hit: true)"
+                _record_log(
                     actor="agent",
                     action="tool_call",
                     details={
@@ -579,6 +672,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                         "summary": summary,
                         "result": res,
                         "batched": True,
+                        "cache_hit": cache_hit,
                     },
                 )
                 await emit(
@@ -590,6 +684,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                         "summary": summary,
                         "data": res,
                         "round": rnd,
+                        "cache_hit": cache_hit,
                     },
                 )
         elif len(slots_to_parse) == 1:
@@ -598,7 +693,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             f = files[slot]
             res = await _run_and_emit(
                 tool_id,
-                lambda fb=f["bytes"], mt=f["mime_type"], s=slot: parse_and_classify_doc(fb, mt, s),
+                lambda fb=f["bytes"], mt=f["mime_type"], s=slot: parse_and_classify_doc(fb, mt, s, db=db),
                 lambda r, s=slot: (
                     "pass" if r.get("matches_expected_type") else "flag",
                     (
@@ -652,6 +747,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                     bank_account=effective_bank,
                     db=db,
                     current_ticket_id=ticket_id,
+                    exclude_vendor_id=state["vendor_id"],
                 ),
                 lambda r: ("pass" if r.get("passed") else "flag", r.get("message", "")),
             )
@@ -669,9 +765,25 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 ),
             )
 
-        # Persist extracted_data + _tool_results snapshot
+        # Persist snapshot to existing ticket (if resumed) or in-memory session
         persisted_extracted = {**extracted_data, "_tool_results": tool_results}
-        db.update_ticket(ticket_id, {"extracted_data": persisted_extracted})
+        if ticket_id:
+            db.update_ticket(ticket_id, {"extracted_data": persisted_extracted})
+        elif session_id:
+            save_onboarding_session(
+                session_id,
+                {
+                    "session_id": session_id,
+                    "vendor_id": state["vendor_id"],
+                    "submitted_data": submitted_data,
+                    "extracted_data": extracted_data,
+                    "tool_results": tool_results,
+                    "clarification_round": rnd,
+                    "buffered_messages": buffered_messages,
+                    "buffered_logs": buffered_logs,
+                    "status": "IN_PROGRESS",
+                },
+            )
 
         await emit(
             "status_update",
@@ -685,6 +797,8 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         return {
             "extracted_data": extracted_data,
             "tool_results": tool_results,
+            "buffered_logs": buffered_logs,
+            "buffered_messages": buffered_messages,
         }
 
     def route_evaluation(state: OnboardingState) -> str:
@@ -720,51 +834,76 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         return "pending_review"
 
     async def clarification_node(state: OnboardingState) -> OnboardingState:
-        ticket_id = state["ticket_id"]
-        ticket_code = state["ticket_code"]
+        session_id = state.get("session_id") or ""
+        ticket_id = state.get("ticket_id")
+        ticket_code = state.get("ticket_code")
         rnd = int(state.get("clarification_round") or 0)
         failed = _collect_failed_checks(state)
         fix_widget = _build_fix_widget(failed, state["submitted_data"], rnd)
         reasoning = _build_agent_reasoning(state, failed, "PENDING", "LOW")
 
-        db.update_ticket(
-            ticket_id,
-            {
-                "status": "PENDING",
-                "risk_level": "LOW",
-                "agent_reasoning": reasoning,
-            },
+        prompt_msg = (
+            f"We found an item that needs quick clarification before we can approve "
+            f"(Attempt {rnd + 1} of 2):"
         )
-        db.add_audit_log(
-            ticket_id=ticket_id,
-            actor="agent",
-            action="status_change",
-            details={
+
+        buffered_logs = list(state.get("buffered_logs") or [])
+        buffered_messages = list(state.get("buffered_messages") or [])
+
+        clarify_audit = {
+            "actor": "agent",
+            "action": "status_change",
+            "details": {
                 "status": "PENDING",
                 "reason": "Clarification requested from vendor",
                 "round": rnd + 1,
                 "fix_widget": fix_widget,
             },
-        )
-
-        prompt_msg = (
-            f"We found an item that needs quick clarification before we can approve "
-            f"ticket {ticket_code} (Attempt {rnd + 1} of 2):"
-        )
-        db.add_chat_message(
-            ticket_id=ticket_id,
-            sender="agent",
-            message_type="fix_widget",
-            content={
+        }
+        clarify_chat = {
+            "sender": "agent",
+            "message_type": "fix_widget",
+            "content": {
                 "message": prompt_msg,
                 "fix_widget": fix_widget,
             },
-        )
+        }
+
+        if ticket_id:
+            db.update_ticket(
+                ticket_id,
+                {
+                    "status": "PENDING",
+                    "risk_level": "LOW",
+                    "agent_reasoning": reasoning,
+                },
+            )
+            db.add_audit_log(ticket_id=ticket_id, **clarify_audit)
+            db.add_chat_message(ticket_id=ticket_id, **clarify_chat)
+        else:
+            buffered_logs.append(clarify_audit)
+            buffered_messages.append(clarify_chat)
+            save_onboarding_session(
+                session_id,
+                {
+                    "session_id": session_id,
+                    "vendor_id": state["vendor_id"],
+                    "submitted_data": state["submitted_data"],
+                    "extracted_data": state.get("extracted_data") or {},
+                    "tool_results": state.get("tool_results") or {},
+                    "clarification_round": rnd,
+                    "buffered_messages": buffered_messages,
+                    "buffered_logs": buffered_logs,
+                    "agent_reasoning": reasoning,
+                    "status": "PENDING",
+                },
+            )
 
         await emit(
             "clarification_needed",
             {
-                "ticket_id": ticket_id,
+                "session_id": session_id,
+                "ticket_id": ticket_id or session_id,
                 "ticket_code": ticket_code,
                 "round": rnd,
                 "message": prompt_msg,
@@ -775,6 +914,8 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             "routing_outcome": "CLARIFY",
             "fix_widget": fix_widget,
             "failed_checks": failed,
+            "buffered_logs": buffered_logs,
+            "buffered_messages": buffered_messages,
         }
 
     async def _finalize_ticket(
@@ -782,11 +923,13 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         final_status: str,
         risk_level: str,
     ) -> OnboardingState:
-        ticket_id = state["ticket_id"]
+        session_id = state.get("session_id") or ""
+        ticket_id = state.get("ticket_id")
         submitted_data = state["submitted_data"]
         extracted_data = state.get("extracted_data") or {}
         tool_results = state.get("tool_results") or {}
         failed = _collect_failed_checks(state)
+        rnd = int(state.get("clarification_round") or 0)
 
         vendor_name = submitted_data.get("legal_name") or state["vendor_id"]
         email_draft = await asyncio.to_thread(
@@ -796,18 +939,51 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             failed,
         )
         reasoning = _build_agent_reasoning(state, failed, final_status, risk_level)
-
         persisted_extracted = {**extracted_data, "_tool_results": tool_results}
-        updated_ticket = db.update_ticket(
-            ticket_id,
-            {
-                "status": final_status,
-                "risk_level": risk_level,
-                "extracted_data": persisted_extracted,
-                "agent_reasoning": reasoning,
-                "vendor_email_draft": email_draft,
-            },
-        )
+
+        if ticket_id:
+            final_ticket = db.update_ticket(
+                ticket_id,
+                {
+                    "status": final_status,
+                    "risk_level": risk_level,
+                    "extracted_data": persisted_extracted,
+                    "agent_reasoning": reasoning,
+                    "vendor_email_draft": email_draft,
+                    "clarification_round": rnd,
+                },
+            )
+        else:
+            # Deferred Ticket Creation: only create official ticket_code & DB row once finalized
+            final_ticket = db.create_ticket(
+                vendor_id=state["vendor_id"],
+                submitted_data=submitted_data,
+                status=final_status,
+                risk_level=risk_level,
+                extracted_data=persisted_extracted,
+                agent_reasoning=reasoning,
+                vendor_email_draft=email_draft,
+                clarification_round=rnd,
+            )
+            ticket_id = final_ticket["id"]
+
+            for msg in state.get("buffered_messages") or []:
+                db.add_chat_message(
+                    ticket_id=ticket_id,
+                    sender=msg["sender"],
+                    message_type=msg["message_type"],
+                    content=msg["content"],
+                )
+            for log in state.get("buffered_logs") or []:
+                db.add_audit_log(
+                    ticket_id=ticket_id,
+                    actor=log["actor"],
+                    action=log["action"],
+                    details=log["details"],
+                )
+            if session_id:
+                delete_onboarding_session(session_id)
+
         db.add_audit_log(
             ticket_id=ticket_id,
             actor="agent",
@@ -831,7 +1007,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             message_type="ticket_card",
             content={
                 "ticket_id": ticket_id,
-                "ticket_code": updated_ticket["ticket_code"],
+                "ticket_code": final_ticket["ticket_code"],
                 "status": final_status,
                 "risk_level": risk_level,
                 "summary": summary_msg,
@@ -843,13 +1019,15 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         await emit(
             "ticket_generated",
             {
-                "ticket": updated_ticket,
+                "ticket": final_ticket,
                 "summary": summary_msg,
                 "failed_checks": failed,
             },
         )
 
         return {
+            "ticket_id": ticket_id,
+            "ticket_code": final_ticket["ticket_code"],
             "routing_outcome": final_status,
             "risk_level": risk_level,
             "failed_checks": failed,

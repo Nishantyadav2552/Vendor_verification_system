@@ -79,6 +79,16 @@ export async function streamMultipartSSE(endpoint, formData, { onEvent, signal }
   if (!res.ok) {
     throw await parseErrorResponse(res)
   }
+
+  const contentType = (res.headers.get('content-type') || '').toLowerCase()
+  if (contentType.includes('application/json')) {
+    const jsonPayload = await res.json()
+    if (jsonPayload?.already_verified) {
+      onEvent?.('already_verified', jsonPayload)
+      return
+    }
+  }
+
   if (!res.body) {
     throw new Error('Streaming response body is unavailable in this browser.')
   }

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -362,6 +363,7 @@ def check_duplicates_watchlist(
     bank_account: str,
     db: Optional[DatabaseClient] = None,
     current_ticket_id: Optional[str] = None,
+    exclude_vendor_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """
     Query Supabase watchlist and existing tickets for sanctioned entities
@@ -370,7 +372,10 @@ def check_duplicates_watchlist(
     client = db or db_client
     watchlist_hits = client.query_watchlist(entity_name, tax_id, bank_account)
     duplicate_tickets = client.query_duplicate_tickets(
-        tax_id, bank_account, exclude_ticket_id=current_ticket_id
+        tax_id,
+        bank_account,
+        exclude_ticket_id=current_ticket_id,
+        exclude_vendor_id=exclude_vendor_id,
     )
 
     watchlist_hit = len(watchlist_hits) > 0
@@ -417,11 +422,23 @@ def parse_and_classify_doc(
     file_bytes: bytes,
     mime_type: str,
     expected_doc_type: str,
+    db: Optional[DatabaseClient] = None,
 ) -> dict[str, Any]:
     """
-    Use Gemini native multimodal vision to classify the uploaded document and extract
-    structured compliance fields without external OCR.
+    Use Gemini native multimodal vision to classify a single uploaded document and extract
+    structured compliance fields without external OCR. Checks parsed_documents_cache by
+    SHA-256 hash first to avoid re-parsing identical files.
     """
+    cache_db = db or db_client
+    file_hash = hashlib.sha256(file_bytes).hexdigest()
+    cached = cache_db.get_cached_parsed_doc(file_hash)
+    if cached and isinstance(cached.get("extracted_data"), dict):
+        data = dict(cached["extracted_data"])
+        data["expected_type"] = expected_doc_type
+        data["matches_expected_type"] = data.get("classified_type") == expected_doc_type
+        data["cache_hit"] = True
+        return data
+
     client, model_name = _get_gemini_client()
 
     prompt = f"""
@@ -469,24 +486,54 @@ Tasks:
 
     data = parsed.model_dump()
     data["matches_expected_type"] = data["classified_type"] == expected_doc_type
+    cache_db.save_cached_parsed_doc(
+        file_hash=file_hash,
+        doc_type=data.get("classified_type", expected_doc_type),
+        extracted_data=dict(data),
+        model_used=model_name,
+    )
+    data["cache_hit"] = False
     return data
 
 
 def parse_and_classify_batch_docs(
     doc_files: dict[str, dict[str, Any]],
+    db: Optional[DatabaseClient] = None,
 ) -> dict[str, dict[str, Any]]:
     """
     Pass multiple uploaded documents (tax_cert, bank_proof, compliance_doc) together
     in a SINGLE multimodal Gemini API call to reduce API calls and eliminate quota waste.
-    Returns a mapping of slot -> extraction dict.
+    Checks parsed_documents_cache per file SHA-256 hash first so cached files never hit Gemini.
     """
     if not doc_files:
         return {}
 
-    # If only 1 document is uploaded/affected, use single-doc parser directly
-    if len(doc_files) == 1:
-        slot, f = next(iter(doc_files.items()))
-        return {slot: parse_and_classify_doc(f["bytes"], f["mime_type"], slot)}
+    cache_db = db or db_client
+    results: dict[str, dict[str, Any]] = {}
+    uncached_files: dict[str, dict[str, Any]] = {}
+    file_hashes: dict[str, str] = {}
+
+    for slot, f in doc_files.items():
+        f_hash = hashlib.sha256(f["bytes"]).hexdigest()
+        file_hashes[slot] = f_hash
+        cached = cache_db.get_cached_parsed_doc(f_hash)
+        if cached and isinstance(cached.get("extracted_data"), dict):
+            data = dict(cached["extracted_data"])
+            data["expected_type"] = slot
+            data["matches_expected_type"] = data.get("classified_type") == slot
+            data["cache_hit"] = True
+            results[slot] = data
+        else:
+            uncached_files[slot] = f
+
+    if not uncached_files:
+        return results
+
+    # If only 1 uncached document remains, use single-doc parser directly
+    if len(uncached_files) == 1:
+        slot, f = next(iter(uncached_files.items()))
+        results[slot] = parse_and_classify_doc(f["bytes"], f["mime_type"], slot, db=cache_db)
+        return results
 
     client, model_name = _get_gemini_client()
 
@@ -500,8 +547,8 @@ def parse_and_classify_batch_docs(
     )
 
     for slot in ("tax_cert", "bank_proof", "compliance_doc"):
-        if slot in doc_files:
-            f = doc_files[slot]
+        if slot in uncached_files:
+            f = uncached_files[slot]
             slot_order.append(slot)
             contents.append(f"--- ATTACHMENT FOR SLOT '{slot}' ({f.get('filename', slot)}) ---")
             contents.append(types.Part.from_bytes(data=f["bytes"], mime_type=f["mime_type"]))
@@ -540,17 +587,22 @@ Return a BatchDocExtractionResult JSON object with fields tax_cert, bank_proof, 
         parsed = BatchDocExtractionResult.model_validate_json(response.text)
 
     batch_dict = parsed.model_dump()
-    results: dict[str, dict[str, Any]] = {}
 
     for slot in slot_order:
         slot_res = batch_dict.get(slot)
         if slot_res:
             slot_res["matches_expected_type"] = slot_res["classified_type"] == slot
+            cache_db.save_cached_parsed_doc(
+                file_hash=file_hashes[slot],
+                doc_type=slot_res.get("classified_type", slot),
+                extracted_data=dict(slot_res),
+                model_used=model_name,
+            )
+            slot_res["cache_hit"] = False
             results[slot] = slot_res
         else:
-            # Fallback for slot if model missed one slot in batch schema
-            f = doc_files[slot]
-            results[slot] = parse_and_classify_doc(f["bytes"], f["mime_type"], slot)
+            f = uncached_files[slot]
+            results[slot] = parse_and_classify_doc(f["bytes"], f["mime_type"], slot, db=cache_db)
 
     return results
 

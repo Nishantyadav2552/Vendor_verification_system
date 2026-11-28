@@ -194,6 +194,7 @@ export default function VendorPortal() {
     compliance_doc: null,
   })
   const [isSubmitted, setIsSubmitted] = useState(false)
+  const [alreadyVerified, setAlreadyVerified] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
   const [streamError, setStreamError] = useState('')
   const [ticket, setTicket] = useState(null)
@@ -224,6 +225,7 @@ export default function VendorPortal() {
     setFormData({ ...EMPTY_FORM })
     setFiles({ tax_cert: null, bank_proof: null, compliance_doc: null })
     setIsSubmitted(false)
+    setAlreadyVerified(false)
     setIsStreaming(false)
     setStreamError('')
     setTicket(null)
@@ -306,20 +308,47 @@ export default function VendorPortal() {
     }
     setTracker(nextTracker)
 
-    const msgs = res.messages || []
+    const msgs = res.messages || res.chat_messages || []
+    const isFinalized = Boolean(res.already_verified)
+    setAlreadyVerified(isFinalized)
+
+    const hasTicketCard = msgs.some((m) => m.message_type === 'ticket_card')
+    const fallbackCard =
+      isFinalized && !hasTicketCard
+        ? [
+            {
+              id: `finalized-${t.id}`,
+              sender: 'agent',
+              message_type: 'ticket_card',
+              content: {
+                ticket_id: t.id,
+                ticket_code: t.ticket_code,
+                status: t.status,
+                risk_level: t.risk_level,
+                summary: t.agent_reasoning || `Final verification status: ${t.status}`,
+                vendor_email_draft: t.vendor_email_draft,
+                failed_checks: [],
+              },
+            },
+          ]
+        : []
+
     setChatHistory([
       {
-        id: 'resumed-banner',
+        id: isFinalized ? 'already-verified-banner' : 'resumed-banner',
         sender: 'agent',
         message_type: 'text',
         content: {
-          text: `Resumed existing onboarding session for ticket ${t.ticket_code} (Status: ${t.status}).`,
+          text: isFinalized
+            ? `Verification already completed for this Vendor ID (${t.ticket_code} • ${t.status}). Displaying existing ticket in read-only mode.`
+            : `Resumed existing onboarding session${t.ticket_code ? ` for ticket ${t.ticket_code}` : ''} (Status: ${t.status}).`,
         },
       },
       ...msgs,
+      ...fallbackCard,
     ])
 
-    if (t.status === 'PENDING') {
+    if (!isFinalized && t.status === 'PENDING') {
       const lastFix = [...msgs].reverse().find((m) => m.message_type === 'fix_widget')
       if (lastFix?.content?.fix_widget) {
         prepareFixWidget(lastFix.content.fix_widget)
@@ -338,7 +367,9 @@ export default function VendorPortal() {
     try {
       const res = await startVendorSession(trimmed)
       setActiveVendorId(res.vendor_id)
-      if (res.resumed && res.ticket && !prefillScenario) {
+      if (res.already_verified && res.ticket) {
+        hydrateFromResumedSession(res)
+      } else if (res.resumed && res.ticket && !prefillScenario) {
         hydrateFromResumedSession(res)
       } else {
         resetForNewApplication(true)
@@ -435,6 +466,7 @@ export default function VendorPortal() {
             startedAt: prevEntry?.startedAt || null,
             durationMs,
             timestamp: ts,
+            cacheHit: Boolean(data.cache_hit),
           },
         }
       })
@@ -497,6 +529,13 @@ export default function VendorPortal() {
           },
         },
       ])
+      return
+    }
+
+    if (eventName === 'already_verified') {
+      setLiveStatusMsg('')
+      setIsStreaming(false)
+      hydrateFromResumedSession(data)
       return
     }
 
@@ -957,6 +996,19 @@ export default function VendorPortal() {
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 bg-[#F8F9FA]/40">
+            {alreadyVerified && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-[#E5E7EB] bg-white px-3.5 py-2.5 text-xs text-[#111827] shadow-xs">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span className="font-medium">
+                    Verification already completed for this Vendor ID.
+                  </span>
+                </div>
+                <span className="font-mono text-[10px] uppercase tracking-wider text-[#6B7280]">
+                  READ-ONLY
+                </span>
+              </div>
+            )}
             {chatHistory.map((msg) => {
               const isVendor = msg.sender === 'vendor'
 
@@ -1474,6 +1526,11 @@ export default function VendorPortal() {
                           </span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
+                          {state.cacheHit && (
+                            <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-1.5 py-0.5 font-mono text-[10px] text-[#6B7280]">
+                              CACHED
+                            </span>
+                          )}
                           {durationStr && (
                             <span className="font-mono text-[10px] tabular-nums text-[#6B7280]">
                               {durationStr}
