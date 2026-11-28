@@ -10,6 +10,7 @@ from tools import (
     check_duplicates_watchlist,
     cross_verify_fields,
     draft_vendor_email,
+    parse_and_classify_batch_docs,
     parse_and_classify_doc,
     validate_jurisdiction_format,
 )
@@ -537,32 +538,77 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             )
             return result
 
-        # 1-3: Parse & classify uploaded docs sequentially with a 0.5s stagger
-        # to reduce burst rate-limit and 503 spikes on Gemini
-        parsed_any_doc = False
-        for slot, tool_id in [
-            ("tax_cert", "parse_tax_cert"),
-            ("bank_proof", "parse_bank_proof"),
-            ("compliance_doc", "parse_compliance_doc"),
-        ]:
-            if tool_id in affected and slot in files:
-                if parsed_any_doc:
-                    await asyncio.sleep(0.5)
-                f = files[slot]
-                res = await _run_and_emit(
-                    tool_id,
-                    lambda fb=f["bytes"], mt=f["mime_type"], s=slot: parse_and_classify_doc(fb, mt, s),
-                    lambda r, s=slot: (
-                        "pass" if r.get("matches_expected_type") else "flag",
-                        (
-                            f"Classified as {r.get('classified_type')} (confidence {int(round((r.get('confidence') or 0) * 100))}%)."
-                            if r.get("matches_expected_type")
-                            else f"Document mismatch: detected '{r.get('classified_type')}' instead of '{s}'."
-                        ),
-                    ),
+        # 1-3: Parse & classify uploaded docs.
+        # When all 3 or multiple docs are submitted, batch them into 1 Gemini multimodal call
+        # to cut API usage per vendor run from 5 calls down to 2 and avoid quota exhaustion.
+        slots_to_parse = [
+            slot for slot in ("tax_cert", "bank_proof", "compliance_doc")
+            if f"parse_{slot}" in affected and slot in files
+        ]
+
+        if len(slots_to_parse) > 1:
+            batch_files = {s: files[s] for s in slots_to_parse}
+            for s in slots_to_parse:
+                tool_id = f"parse_{s}"
+                label = TOOL_LABELS[tool_id]
+                await emit("tool_start", {"tool": tool_id, "label": label, "round": rnd})
+
+            batch_results = await asyncio.to_thread(parse_and_classify_batch_docs, batch_files)
+
+            for s in slots_to_parse:
+                tool_id = f"parse_{s}"
+                label = TOOL_LABELS[tool_id]
+                res = batch_results.get(s) or {}
+                tool_results[tool_id] = res
+                extracted_data[s] = res
+                ui_status = "pass" if res.get("matches_expected_type") else "flag"
+                summary = (
+                    f"Classified as {res.get('classified_type')} (confidence {int(round((res.get('confidence') or 0) * 100))}%)."
+                    if res.get("matches_expected_type")
+                    else f"Document mismatch: detected '{res.get('classified_type')}' instead of '{s}'."
                 )
-                extracted_data[slot] = res
-                parsed_any_doc = True
+                db.add_audit_log(
+                    ticket_id=ticket_id,
+                    actor="agent",
+                    action="tool_call",
+                    details={
+                        "tool": tool_id,
+                        "label": label,
+                        "round": rnd,
+                        "status": ui_status,
+                        "summary": summary,
+                        "result": res,
+                        "batched": True,
+                    },
+                )
+                await emit(
+                    "tool_result",
+                    {
+                        "tool": tool_id,
+                        "label": label,
+                        "status": ui_status,
+                        "summary": summary,
+                        "data": res,
+                        "round": rnd,
+                    },
+                )
+        elif len(slots_to_parse) == 1:
+            slot = slots_to_parse[0]
+            tool_id = f"parse_{slot}"
+            f = files[slot]
+            res = await _run_and_emit(
+                tool_id,
+                lambda fb=f["bytes"], mt=f["mime_type"], s=slot: parse_and_classify_doc(fb, mt, s),
+                lambda r, s=slot: (
+                    "pass" if r.get("matches_expected_type") else "flag",
+                    (
+                        f"Classified as {r.get('classified_type')} (confidence {int(round((r.get('confidence') or 0) * 100))}%)."
+                        if r.get("matches_expected_type")
+                        else f"Document mismatch: detected '{r.get('classified_type')}' instead of '{s}'."
+                    ),
+                ),
+            )
+            extracted_data[slot] = res
 
         # 4: Deterministic jurisdiction format validation
         if "validate_jurisdiction_format" in affected:

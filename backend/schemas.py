@@ -26,6 +26,12 @@ class DocExtractionResult(BaseModel):
     notes: str = ""
 
 
+class BatchDocExtractionResult(BaseModel):
+    tax_cert: Optional[DocExtractionResult] = None
+    bank_proof: Optional[DocExtractionResult] = None
+    compliance_doc: Optional[DocExtractionResult] = None
+
+
 class FieldComparisonItem(BaseModel):
     field: str
     submitted_value: Optional[str] = None

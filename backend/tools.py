@@ -12,6 +12,7 @@ from google.genai import types
 
 from db import ConfigurationError, DatabaseClient, db_client
 from schemas import (
+    BatchDocExtractionResult,
     CrossVerifyResult,
     DocExtractionResult,
     VendorEmailDraftResult,
@@ -21,8 +22,31 @@ load_dotenv()
 
 logger = logging.getLogger("veriflow.gemini")
 
-DEFAULT_PRIMARY_MODEL = "gemini-4-hydrogen"
-DEFAULT_FALLBACK_MODEL = "gemini-2.5-flash"
+DEFAULT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODELS = ("gemini-3.6-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite")
+
+# In-memory circuit breaker: model_name -> expiration timestamp (monotonic seconds)
+CIRCUIT_BREAKER_DURATION_SECONDS = 300.0  # 5 minutes
+_circuit_breaker_trips: dict[str, float] = {}
+
+
+def _is_circuit_open(model_name: str) -> bool:
+    trip_time = _circuit_breaker_trips.get(model_name)
+    if trip_time is None:
+        return False
+    if time.monotonic() < trip_time:
+        return True
+    _circuit_breaker_trips.pop(model_name, None)
+    return False
+
+
+def _trip_circuit_breaker(model_name: str) -> None:
+    _circuit_breaker_trips[model_name] = time.monotonic() + CIRCUIT_BREAKER_DURATION_SECONDS
+    msg = (
+        f"[Gemini Circuit Breaker] Model '{model_name}' tripped! Routing all requests "
+        f"directly to fallback for next 5 minutes."
+    )
+    logger.warning(msg)
 
 # India GSTIN: 2-digit state code + 10-char PAN + 1 entity + Z + 1 checksum
 INDIA_GSTIN_REGEX = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$")
@@ -42,6 +66,21 @@ def _get_gemini_client() -> tuple[genai.Client, str]:
         )
     model_name = os.getenv("GEMINI_MODEL", DEFAULT_PRIMARY_MODEL).strip() or DEFAULT_PRIMARY_MODEL
     return genai.Client(api_key=api_key), model_name
+
+
+def _is_daily_quota_exhausted(exc: Exception) -> bool:
+    """Return True if 429 RESOURCE_EXHAUSTED specifically indicates a per-day quota exhaustion."""
+    msg = str(exc)
+    daily_markers = (
+        "PERDAY",
+        "GENERATEREQUESTSPERDAY",
+        "PER_DAY",
+        "DAILY_QUOTA",
+        "DAILY REQUEST",
+        "QUOTA EXCEEDED FOR QUOTA METRIC 'GENERATE REQUESTS' AND LIMIT 'PER DAY'",
+    )
+    msg_upper = msg.upper()
+    return "429" in msg_upper and any(m in msg_upper for m in daily_markers)
 
 
 def _is_transient_gemini_error(exc: Exception) -> bool:
@@ -66,66 +105,100 @@ def call_gemini_with_retry(
     model_name: str,
     contents: list[Any],
     config: types.GenerateContentConfig,
-    max_retries: int = 3,
+    max_retries: int = 1,
     fallback_model: Optional[str] = None,
 ):
     """
-    Call Gemini generate_content with exponential backoff (1s, 2s, 4s) on 503 UNAVAILABLE
-    or 429 RESOURCE_EXHAUSTED errors. Automatically falls back to a secondary fast model
-    (default: gemini-2.5-flash) if the primary model remains unavailable after retries.
+    Call Gemini generate_content with fast failover optimized for live demos:
+    - 5-minute in-memory circuit breaker skips unavailable primary models directly.
+    - Fast failover: at most 1 retry after 1s on 503/429 before switching to fallback.
+    - Smart 429 daily quota detection: 0s wait, immediate fallback switch.
+    - Clean single-point logging (logger.warning only, no duplicate print).
     """
-    backoff_schedule = [1.0 * (2 ** idx) for idx in range(max_retries)]  # 1s, 2s, 4s
-    resolved_fallback = (
+    raw_fallback = (
         fallback_model
         if fallback_model is not None
-        else os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip()
+        else os.getenv("GEMINI_FALLBACK_MODEL", ",".join(DEFAULT_FALLBACK_MODELS))
     )
+    configured_fallbacks = [m.strip() for m in str(raw_fallback).split(",") if m.strip()]
+
+    # Ordered fallback candidates (skipping current primary model)
+    fallback_candidates: list[str] = []
+    for candidate in [*configured_fallbacks, *DEFAULT_FALLBACK_MODELS]:
+        if candidate and candidate != model_name and candidate not in fallback_candidates:
+            fallback_candidates.append(candidate)
 
     last_exc: Optional[Exception] = None
-    # Attempt 0 (initial) + up to max_retries (3 retries -> 4 total calls on primary)
-    for retry_idx in range(max_retries + 1):
-        try:
-            return client.models.generate_content(
-                model=model_name,
-                contents=contents,
-                config=config,
-            )
-        except Exception as exc:
-            last_exc = exc
-            if not _is_transient_gemini_error(exc):
-                raise
-            if retry_idx < max_retries:
-                delay = backoff_schedule[retry_idx]
-                msg = (
-                    f"[Gemini Retry] {model_name} hit transient error ({exc}). "
-                    f"Retrying in {delay:.0f}s (retry {retry_idx + 1}/{max_retries})..."
-                )
-                logger.warning(msg)
-                print(msg, flush=True)
-                time.sleep(delay)
 
-    # Primary exhausted retries — fall back to secondary fast model if configured & distinct
-    if resolved_fallback and resolved_fallback != model_name:
-        fallback_msg = (
-            f"[Gemini Fallback] Primary model '{model_name}' failed after {max_retries} retries "
-            f"({last_exc}). Falling back to secondary model '{resolved_fallback}'."
+    # Check circuit breaker: if primary is already tripped, route immediately to fallback!
+    if _is_circuit_open(model_name):
+        logger.warning(
+            f"[Gemini Circuit Breaker] Primary model '{model_name}' circuit is OPEN (active for 5m). "
+            f"Routing directly to fallback."
         )
-        logger.warning(fallback_msg)
-        print(fallback_msg, flush=True)
+    else:
+        # Attempt 0 (initial) + up to max_retries (1 retry after 1s by default)
+        for retry_idx in range(max_retries + 1):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as exc:
+                last_exc = exc
+                if not _is_transient_gemini_error(exc):
+                    raise
+
+                # Smart 429 daily quota detection: trip circuit breaker and switch to fallback immediately
+                if _is_daily_quota_exhausted(exc):
+                    logger.warning(
+                        f"[Gemini 429 Daily Quota] {model_name} exhausted daily request quota ({exc}). "
+                        f"Bypassing retries and switching immediately to fallback."
+                    )
+                    _trip_circuit_breaker(model_name)
+                    break
+
+                if retry_idx < max_retries:
+                    delay = 1.0  # fast failover: exactly 1s
+                    logger.warning(
+                        f"[Gemini Retry] {model_name} hit transient error ({exc}). "
+                        f"Fast retrying once in {delay:.0f}s..."
+                    )
+                    time.sleep(delay)
+                else:
+                    # Retries exhausted on primary -> trip circuit breaker for next 5 minutes
+                    _trip_circuit_breaker(model_name)
+
+    # Primary failed or circuit open -> cascade through fallback models
+    for fb_model in fallback_candidates:
+        if _is_circuit_open(fb_model):
+            continue
+        logger.warning(
+            f"[Gemini Fallback] Primary model '{model_name}' unavailable ({last_exc or 'circuit open'}). "
+            f"Routing to secondary model '{fb_model}'."
+        )
         try:
             return client.models.generate_content(
-                model=resolved_fallback,
+                model=fb_model,
                 contents=contents,
                 config=config,
             )
         except Exception as fb_exc:
             last_exc = fb_exc
+            fb_err_upper = str(fb_exc).upper()
+            if "404" in fb_err_upper or "NOT_FOUND" in fb_err_upper:
+                continue
+            if _is_transient_gemini_error(fb_exc):
+                _trip_circuit_breaker(fb_model)
+                continue
+            raise
 
     if last_exc and _is_transient_gemini_error(last_exc):
         raise RuntimeError(
             f"Gemini models ('{model_name}'"
-            + (f" and fallback '{resolved_fallback}'" if resolved_fallback else "")
-            + f") are temporarily experiencing high demand (503/429) after {max_retries} retries. "
+            + (f" and fallbacks '{', '.join(fallback_candidates)}'" if fallback_candidates else "")
+            + f") are temporarily unavailable or quota-limited (503/429). "
             f"Please wait a few seconds and click Edit & Retry."
         ) from last_exc
     if last_exc:
@@ -397,6 +470,89 @@ Tasks:
     data = parsed.model_dump()
     data["matches_expected_type"] = data["classified_type"] == expected_doc_type
     return data
+
+
+def parse_and_classify_batch_docs(
+    doc_files: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """
+    Pass multiple uploaded documents (tax_cert, bank_proof, compliance_doc) together
+    in a SINGLE multimodal Gemini API call to reduce API calls and eliminate quota waste.
+    Returns a mapping of slot -> extraction dict.
+    """
+    if not doc_files:
+        return {}
+
+    # If only 1 document is uploaded/affected, use single-doc parser directly
+    if len(doc_files) == 1:
+        slot, f = next(iter(doc_files.items()))
+        return {slot: parse_and_classify_doc(f["bytes"], f["mime_type"], slot)}
+
+    client, model_name = _get_gemini_client()
+
+    contents: list[Any] = []
+    slot_order: list[str] = []
+
+    prompt_intro = (
+        "You are an executive vendor compliance document analyst. Inspect the attached documents "
+        "using native multimodal vision. Below are the documents uploaded by the vendor, each tagged "
+        "with its intended slot:\n\n"
+    )
+
+    for slot in ("tax_cert", "bank_proof", "compliance_doc"):
+        if slot in doc_files:
+            f = doc_files[slot]
+            slot_order.append(slot)
+            contents.append(f"--- ATTACHMENT FOR SLOT '{slot}' ({f.get('filename', slot)}) ---")
+            contents.append(types.Part.from_bytes(data=f["bytes"], mime_type=f["mime_type"]))
+
+    instructions = """
+Slot Definitions & Expectations:
+1. "tax_cert": Official tax registration certificate (e.g., GST REG-06, IRS W-9 / EIN letter).
+2. "bank_proof": Cancelled cheque, bank statement header, or bank account verification letter showing account holder, account number, and IFSC/routing code.
+3. "compliance_doc": Regulatory or security/quality compliance certificate (e.g., ISO 27001, ISO 9001, SOC 2, business license) with issue/expiry dates.
+4. "unrelated": Anything else (marketing brochure, invoice, blank page, random photo, wrong document type).
+
+For each attached document slot provided:
+- Classify the document into: "tax_cert", "bank_proof", "compliance_doc", or "unrelated".
+- Set matches_expected_type = true ONLY if classified_type matches the slot name.
+- Extract: entity_name, trade_name, tax_id, account_holder_name, account_number, bank_code, expiry_date (YYYY-MM-DD preferred).
+- Provide confidence (0.0 to 1.0) and brief descriptive notes.
+
+Return a BatchDocExtractionResult JSON object with fields tax_cert, bank_proof, compliance_doc (populate only the slots that were attached).
+""".strip()
+
+    contents.append(prompt_intro + instructions)
+
+    response = call_gemini_with_retry(
+        client,
+        model_name,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=BatchDocExtractionResult,
+            temperature=0.0,
+        ),
+    )
+
+    parsed: Optional[BatchDocExtractionResult] = getattr(response, "parsed", None)
+    if parsed is None:
+        parsed = BatchDocExtractionResult.model_validate_json(response.text)
+
+    batch_dict = parsed.model_dump()
+    results: dict[str, dict[str, Any]] = {}
+
+    for slot in slot_order:
+        slot_res = batch_dict.get(slot)
+        if slot_res:
+            slot_res["matches_expected_type"] = slot_res["classified_type"] == slot
+            results[slot] = slot_res
+        else:
+            # Fallback for slot if model missed one slot in batch schema
+            f = doc_files[slot]
+            results[slot] = parse_and_classify_doc(f["bytes"], f["mime_type"], slot)
+
+    return results
 
 
 def cross_verify_fields(

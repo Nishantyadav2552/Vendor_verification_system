@@ -7,9 +7,9 @@ import ReviewerDashboard from './components/ReviewerDashboard'
 export default function App() {
   return (
     <BrowserRouter>
-      <div className="min-h-screen flex flex-col bg-slate-50">
+      <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-slate-100/70">
         <Navbar />
-        <main className="flex-1">
+        <main className="flex-1 min-h-0 lg:overflow-hidden">
           <Routes>
             <Route path="/" element={<Navigate to="/vendor" replace />} />
             <Route path="/vendor" element={<VendorPortal />} />

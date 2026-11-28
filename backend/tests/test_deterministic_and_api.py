@@ -13,6 +13,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 from agent import run_verification_workflow  # noqa: E402
 import main as main_module  # noqa: E402
 from tools import (  # noqa: E402
+    _circuit_breaker_trips,
     call_gemini_with_retry,
     check_document_expiry,
     check_duplicates_watchlist,
@@ -170,6 +171,10 @@ def _fake_parse_valid(_bytes, _mime, expected):
     }
 
 
+def _fake_parse_batch(doc_files):
+    return {slot: _fake_parse_valid(b"", "", slot) for slot in doc_files}
+
+
 def test_validate_jurisdiction_india():
     ok = validate_jurisdiction_format("India", "29AABCN4821K1Z9", "HDFC0001234")
     assert ok["passed"] is True
@@ -227,6 +232,8 @@ def test_check_duplicates_watchlist():
 
 
 def test_gemini_retry_on_503():
+    _circuit_breaker_trips.clear()
+
     class FakeModels:
         def __init__(self, fail_models):
             self.calls = 0
@@ -237,11 +244,15 @@ def test_gemini_retry_on_503():
         def generate_content(self, model, contents, config):
             self.calls += 1
             self.models_seen.append(model)
-            if model == "gemini-4-hydrogen":
+            if model == "gemini-3.5-flash-lite":
                 self.primary_calls += 1
+                if self.fail_models.get("daily_quota"):
+                    raise RuntimeError(
+                        "429 RESOURCE_EXHAUSTED. Quota exceeded for quota metric 'Generate requests' and limit 'GenerateRequestsPerDay' of service 'generativelanguage.googleapis.com'"
+                    )
                 if self.primary_calls <= self.fail_models.get("primary", 0):
                     raise RuntimeError("503 UNAVAILABLE. This model is currently experiencing high demand.")
-            elif self.fail_models.get("fallback", False):
+            elif model in self.fail_models.get("fail_fallbacks", set()) or self.fail_models.get("fallback", False):
                 raise RuntimeError("429 RESOURCE_EXHAUSTED.")
             return {"ok": True, "model": model}
 
@@ -252,40 +263,64 @@ def test_gemini_retry_on_503():
     sleep_delays = []
 
     with patch("tools.time.sleep", side_effect=lambda d: sleep_delays.append(d)):
-        # 1. Recovers on primary after 2 retries (delays 1s, 2s)
-        c1 = FakeClient({"primary": 2})
-        res = call_gemini_with_retry(c1, "gemini-4-hydrogen", ["hi"], None, max_retries=3)
-        assert res == {"ok": True, "model": "gemini-4-hydrogen"}
-        assert c1.models.calls == 3
-        assert sleep_delays == [1.0, 2.0]
+        # 1. Recovers on primary after 1 fast retry (1s delay)
+        _circuit_breaker_trips.clear()
+        c1 = FakeClient({"primary": 1})
+        res = call_gemini_with_retry(c1, "gemini-3.5-flash-lite", ["hi"], None, max_retries=1)
+        assert res == {"ok": True, "model": "gemini-3.5-flash-lite"}
+        assert c1.models.calls == 2
+        assert sleep_delays == [1.0]
 
-        # 2. Exhausts 3 retries (1s, 2s, 4s) on primary and falls back to gemini-2.5-flash
+        # 2. Fast Failover on primary (1 retry after 1s -> falls back to gemini-3.6-flash and trips circuit breaker)
+        _circuit_breaker_trips.clear()
         sleep_delays.clear()
         c2 = FakeClient({"primary": 10, "fallback": False})
         res_fb = call_gemini_with_retry(
-            c2, "gemini-4-hydrogen", ["hi"], None, max_retries=3, fallback_model="gemini-2.5-flash"
+            c2, "gemini-3.5-flash-lite", ["hi"], None, max_retries=1, fallback_model="gemini-3.6-flash"
         )
-        assert res_fb == {"ok": True, "model": "gemini-2.5-flash"}
-        assert sleep_delays == [1.0, 2.0, 4.0]
+        assert res_fb == {"ok": True, "model": "gemini-3.6-flash"}
+        assert sleep_delays == [1.0], "Fast failover must only retry once for 1s"
         assert c2.models.models_seen == [
-            "gemini-4-hydrogen",
-            "gemini-4-hydrogen",
-            "gemini-4-hydrogen",
-            "gemini-4-hydrogen",
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-3.6-flash",
         ]
 
-        # 3. Both primary and fallback fail -> clean RuntimeError
+        # 3. 5-Minute Circuit Breaker: Subsequent calls skip primary completely and go straight to fallback!
+        sleep_delays.clear()
+        c_subsequent = FakeClient({"primary": 10, "fallback": False})
+        res_cb = call_gemini_with_retry(
+            c_subsequent, "gemini-3.5-flash-lite", ["hi2"], None, max_retries=1, fallback_model="gemini-3.6-flash"
+        )
+        assert res_cb == {"ok": True, "model": "gemini-3.6-flash"}
+        assert sleep_delays == [], "Circuit breaker open: zero retry delay!"
+        assert c_subsequent.models.models_seen == ["gemini-3.6-flash"], "Primary bypassed completely"
+
+        # 4. Smart 429 Daily Quota handling: zero retry delay, switches immediately to fallback!
+        _circuit_breaker_trips.clear()
+        sleep_delays.clear()
+        c_daily = FakeClient({"daily_quota": True, "fallback": False})
+        res_daily = call_gemini_with_retry(
+            c_daily, "gemini-3.5-flash-lite", ["hi"], None, max_retries=1, fallback_model="gemini-3.6-flash"
+        )
+        assert res_daily == {"ok": True, "model": "gemini-3.6-flash"}
+        assert sleep_delays == [], "Smart 429 must not wait through retry delays"
+        assert c_daily.models.models_seen == ["gemini-3.5-flash-lite", "gemini-3.6-flash"]
+
+        # 5. Primary and all fallbacks fail -> clean RuntimeError
+        _circuit_breaker_trips.clear()
         sleep_delays.clear()
         c3 = FakeClient({"primary": 10, "fallback": True})
         try:
             call_gemini_with_retry(
-                c3, "gemini-4-hydrogen", ["hi"], None, max_retries=3, fallback_model="gemini-2.5-flash"
+                c3, "gemini-3.5-flash-lite", ["hi"], None, max_retries=1
             )
             assert False, "Expected RuntimeError after exhausting retries and fallback"
         except RuntimeError as exc:
             assert "503/429" in str(exc)
             assert "Edit & Retry" in str(exc)
+
+    _circuit_breaker_trips.clear()
 
 
 async def test_langgraph_all_scenarios():
@@ -299,6 +334,7 @@ async def test_langgraph_all_scenarios():
 
     with (
         patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch),
         patch(
             "agent.cross_verify_fields",
             return_value={
@@ -338,6 +374,7 @@ async def test_langgraph_all_scenarios():
 
     with (
         patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch),
         patch(
             "agent.cross_verify_fields",
             return_value={
@@ -384,6 +421,7 @@ async def test_langgraph_all_scenarios():
 
     with (
         patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch),
         patch(
             "agent.cross_verify_fields",
             return_value={
@@ -422,6 +460,7 @@ async def test_langgraph_all_scenarios():
 
     with (
         patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch),
         patch(
             "agent.cross_verify_fields",
             return_value={
@@ -493,6 +532,9 @@ async def test_langgraph_all_scenarios():
             }
         return _fake_parse_valid(b, m, expected)
 
+    def fake_parse_wrong_comp_batch(doc_files):
+        return {slot: fake_parse_wrong_comp(b"", "", slot) for slot in doc_files}
+
     events_exp = []
 
     async def cap_exp(ev, data):
@@ -500,6 +542,7 @@ async def test_langgraph_all_scenarios():
 
     with (
         patch("agent.parse_and_classify_doc", side_effect=fake_parse_wrong_comp),
+        patch("agent.parse_and_classify_batch_docs", side_effect=fake_parse_wrong_comp_batch),
         patch(
             "agent.cross_verify_fields",
             return_value={
@@ -552,6 +595,7 @@ async def test_langgraph_all_scenarios():
 
     with (
         patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch),
         patch(
             "agent.cross_verify_fields",
             return_value={
@@ -615,6 +659,7 @@ async def test_langgraph_all_scenarios():
 
     with (
         patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch),
         patch(
             "agent.cross_verify_fields",
             return_value={
@@ -689,6 +734,7 @@ async def test_fastapi_endpoints_with_asgi():
         patch("agent.db_client", fake_db),
         patch.dict("os.environ", {"GEMINI_API_KEY": "test-key-for-asgi"}),
         patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch),
         patch(
             "agent.cross_verify_fields",
             return_value={
