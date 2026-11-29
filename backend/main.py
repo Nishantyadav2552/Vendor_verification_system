@@ -15,8 +15,8 @@ from db import (
     get_onboarding_session,
     get_onboarding_session_by_vendor,
 )
-from schemas import OverrideRequest, ResendEmailRequest, VendorSessionRequest
-from tools import send_dummy_email, split_email_subject_body
+from schemas import AskTicketRequest, OverrideRequest, ResendEmailRequest, VendorSessionRequest
+from tools import answer_ticket_question, send_dummy_email, split_email_subject_body
 
 load_dotenv()
 
@@ -590,3 +590,43 @@ async def resend_ticket_email(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to resend email: {exc}") from exc
+
+
+@app.post("/api/tickets/{ticket_id}/ask")
+async def ask_ticket_question(ticket_id: str, req: AskTicketRequest) -> dict[str, Any]:
+    clean_question = req.question.strip()
+    if not clean_question:
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+
+    try:
+        ticket = db_client.get_ticket(ticket_id)
+        if not ticket:
+            raise HTTPException(status_code=404, detail=f"Ticket '{ticket_id}' not found.")
+
+        recent_messages = db_client.get_chat_messages(ticket_id)[-8:]
+        reply = await asyncio.to_thread(
+            answer_ticket_question,
+            ticket,
+            recent_messages,
+            clean_question,
+        )
+
+        db_client.add_chat_message(
+            ticket_id=ticket_id,
+            sender="vendor",
+            message_type="text",
+            content={"text": clean_question},
+        )
+        db_client.add_chat_message(
+            ticket_id=ticket_id,
+            sender="agent",
+            message_type="text",
+            content={"text": reply},
+        )
+        return {"reply": reply}
+    except HTTPException:
+        raise
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to answer question: {exc}") from exc

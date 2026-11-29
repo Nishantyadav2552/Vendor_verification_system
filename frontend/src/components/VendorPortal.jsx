@@ -25,7 +25,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { getTicketDocumentUrl, startVendorSession, streamMultipartSSE } from '../api'
+import { askTicketQuestion, getTicketDocumentUrl, startVendorSession, streamMultipartSSE } from '../api'
 import { DEMO_SCENARIOS } from '../demoScenarios'
 import DocumentPreviewModal from './DocumentPreviewModal'
 import { RiskBadge, StatusBadge } from './StatusBadges'
@@ -261,12 +261,15 @@ export default function VendorPortal() {
   const [copiedTicketId, setCopiedTicketId] = useState(false)
   const [copiedTicketCode, setCopiedTicketCode] = useState(false)
   const [expandedEmailIds, setExpandedEmailIds] = useState({})
+  const [qaInput, setQaInput] = useState('')
+  const [qaBusy, setQaBusy] = useState(false)
+  const [hasAskedQuestion, setHasAskedQuestion] = useState(false)
   const [previewDoc, setPreviewDoc] = useState(null)
   const chatBottomRef = useRef(null)
 
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [chatHistory, isStreaming, liveStatusMsg, activeFixWidget, streamError])
+  }, [chatHistory, isStreaming, qaBusy, liveStatusMsg, activeFixWidget, streamError])
 
   const closePreviewDoc = () => {
     if (previewDoc?.isObjectUrl && previewDoc?.url) {
@@ -329,6 +332,9 @@ export default function VendorPortal() {
     setFixExplanation('')
     setFixFile(null)
     setLiveStatusMsg('')
+    setQaInput('')
+    setQaBusy(false)
+    setHasAskedQuestion(false)
     setChatHistory([
       {
         id: 'welcome',
@@ -779,6 +785,47 @@ export default function VendorPortal() {
     navigator.clipboard?.writeText(text || '')
     setCopiedTicketId(true)
     setTimeout(() => setCopiedTicketId(false), 2000)
+  }
+
+  const handleAskQuestion = async (explicitQuestion = null) => {
+    const cleanQ = (typeof explicitQuestion === 'string' ? explicitQuestion : qaInput).trim()
+    if (!cleanQ || !ticket?.id || qaBusy) return
+
+    setHasAskedQuestion(true)
+    if (typeof explicitQuestion !== 'string') {
+      setQaInput('')
+    }
+    setStreamError('')
+    setQaBusy(true)
+    setLiveStatusMsg('Checking your ticket details...')
+
+    setChatHistory((prev) => [
+      ...prev,
+      {
+        id: `qa-vendor-${Date.now()}`,
+        sender: 'vendor',
+        message_type: 'text',
+        content: { text: cleanQ },
+      },
+    ])
+
+    try {
+      const res = await askTicketQuestion(ticket.id, cleanQ)
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          id: `qa-agent-${Date.now()}`,
+          sender: 'agent',
+          message_type: 'text',
+          content: { text: res.reply || '' },
+        },
+      ])
+    } catch (err) {
+      setStreamError(err.message || 'Failed to answer your follow-up question.')
+    } finally {
+      setQaBusy(false)
+      setLiveStatusMsg('')
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1663,7 +1710,7 @@ export default function VendorPortal() {
             )}
 
             {/* Live Typing / Loading Indicator */}
-            {(isStreaming || sessionLoading) && !activeFixWidget && !streamError && (
+            {(isStreaming || sessionLoading || qaBusy) && !activeFixWidget && !streamError && (
               <div className="flex items-center gap-2.5 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-3.5 py-2.5">
                 <span className="flex items-center gap-1" aria-hidden="true">
                   <span className="h-1.5 w-1.5 rounded-full bg-gray-400 animate-pulse" />
@@ -1671,12 +1718,77 @@ export default function VendorPortal() {
                   <span className="h-1.5 w-1.5 rounded-full bg-gray-400 animate-pulse [animation-delay:300ms]" />
                 </span>
                 <span className="text-sm text-gray-500">
-                  {liveStatusMsg || (sessionLoading ? 'Loading vendor session...' : 'Processing verification pipeline...')}
+                  {liveStatusMsg ||
+                    (qaBusy
+                      ? 'Checking your ticket details...'
+                      : sessionLoading
+                      ? 'Loading vendor session...'
+                      : 'Processing verification pipeline...')}
                 </span>
               </div>
             )}
             <div ref={chatBottomRef} />
           </div>
+
+          {/* Anchored Post-Verification Q&A Chat Bar */}
+          {!activeFixWidget &&
+            !isStreaming &&
+            ticket?.id &&
+            ['APPROVED', 'PENDING', 'REJECTED'].includes(ticket?.status) &&
+            (alreadyVerified || chatHistory.some((m) => m.message_type === 'ticket_card')) && (
+              <div className="shrink-0 border-t border-[#E5E7EB] bg-white px-4 py-3 space-y-2">
+                {!hasAskedQuestion && !qaBusy && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(ticket.status === 'APPROVED'
+                      ? ['What happens next?', 'Summarize what was verified.']
+                      : [
+                          'Why did I get this status?',
+                          'What exact fix is needed?',
+                          'How do I get a human review?',
+                        ]
+                    ).map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => handleAskQuestion(chip)}
+                        className="rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-700 hover:bg-gray-50 transition-colors"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    handleAskQuestion()
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={qaInput}
+                    disabled={qaBusy}
+                    onChange={(e) => setQaInput(e.target.value)}
+                    placeholder="Ask a question about your verification result..."
+                    className="flex-1 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-2 text-xs text-[#111827] placeholder:text-gray-400 focus:border-[#111827] focus:bg-white focus:outline-none disabled:opacity-60"
+                  />
+                  <button
+                    type="submit"
+                    disabled={qaBusy || !qaInput.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-3 py-2 text-xs font-medium text-white hover:bg-[#1F2937] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {qaBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    Send
+                  </button>
+                </form>
+              </div>
+            )}
         </section>
 
         {/* RIGHT PANEL: CI/CD Execution Log + Extracted Document Fields */}

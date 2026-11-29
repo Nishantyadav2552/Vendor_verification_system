@@ -99,6 +99,16 @@ export async function resendTicketEmail(ticketId, { recipientEmail, subject, bod
   return res.json()
 }
 
+export async function askTicketQuestion(ticketId, question) {
+  const res = await fetch(`${API_BASE}/api/tickets/${encodeURIComponent(ticketId)}/ask`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+  })
+  if (!res.ok) throw await parseErrorResponse(res)
+  return res.json()
+}
+
 /**
  * Stream SSE events from a POST multipart/form-data endpoint (/api/vendor/submit or /api/vendor/clarify).
  * Handles chunked boundaries, `: keepalive` comments, network disconnects, and HTTP errors cleanly.

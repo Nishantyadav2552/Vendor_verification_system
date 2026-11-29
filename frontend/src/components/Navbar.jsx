@@ -89,7 +89,7 @@ export default function Navbar() {
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-sm font-semibold tracking-tight text-[#111827]">
-              VeriFlow
+              Verification_agent
             </span>
             <span className="hidden text-xs text-[#6B7280] sm:inline-block">
               Vendor Compliance Ops

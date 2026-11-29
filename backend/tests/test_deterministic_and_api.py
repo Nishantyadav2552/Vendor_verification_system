@@ -1212,6 +1212,36 @@ async def test_fastapi_endpoints_with_asgi():
             outbox_after = await client.get(f"/api/emails?ticket_id={tid}")
             assert len(outbox_after.json()["emails"]) == 2
 
+            # 10c3. Post-Verification Q&A endpoint
+            with patch.object(
+                main_module,
+                "answer_ticket_question",
+                return_value="Your ticket was approved after all checks passed.",
+            ):
+                ask_res = await client.post(
+                    f"/api/tickets/{tid}/ask",
+                    json={"question": "What happens next?"},
+                )
+            assert ask_res.status_code == 200
+            assert ask_res.json()["reply"] == "Your ticket was approved after all checks passed."
+
+            msgs_after_ask = fake_db.get_chat_messages(tid)
+            assert any(
+                m["sender"] == "vendor" and m["content"].get("text") == "What happens next?"
+                for m in msgs_after_ask
+            )
+            assert any(
+                m["sender"] == "agent"
+                and m["content"].get("text") == "Your ticket was approved after all checks passed."
+                for m in msgs_after_ask
+            )
+
+            ask_404 = await client.post(
+                "/api/tickets/non-existent-id/ask",
+                json={"question": "Hello?"},
+            )
+            assert ask_404.status_code == 404
+
             # 10d. Delete ticket endpoint removes ticket from reviewer DB
             del_res = await client.delete(f"/api/tickets/{tid}")
             assert del_res.status_code == 200

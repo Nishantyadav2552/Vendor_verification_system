@@ -883,19 +883,94 @@ def send_dummy_email(
         email_type=email_type,
         delivery_status="SIMULATED_SENT",
     )
-    client.add_audit_log(
-        ticket_id=ticket_id,
-        actor=actor,
-        action="email_sent",
-        details={
-            "email_id": record.get("id"),
-            "ticket_code": ticket_code,
-            "recipient_email": clean_recipient,
-            "subject": clean_subject,
-            "email_type": email_type,
-            "delivery_status": "SIMULATED_SENT",
-            "summary": f"Simulated email dispatched to {clean_recipient} ({email_type}).",
-        },
-    )
+    try:
+        client.add_audit_log(
+            ticket_id=ticket_id,
+            actor=actor,
+            action="email_sent",
+            details={
+                "email_id": record.get("id"),
+                "ticket_code": ticket_code,
+                "recipient_email": clean_recipient,
+                "subject": clean_subject,
+                "email_type": email_type,
+                "delivery_status": "SIMULATED_SENT",
+                "summary": f"Simulated email dispatched to {clean_recipient} ({email_type}).",
+            },
+        )
+    except Exception as exc:
+        print(f"[Dummy Email Audit Warning] Could not write audit_logs entry: {exc}")
     print(f"[Dummy Email] Sent to {clean_recipient} | Subject: {clean_subject}")
     return record
+
+
+def answer_ticket_question(
+    ticket: dict[str, Any],
+    recent_messages: list[dict[str, Any]],
+    question: str,
+) -> str:
+    """
+    Answer a vendor's post-verification follow-up question strictly from the
+    ticket's persisted verification data and audit findings.
+    """
+    client, model_name = _get_gemini_client()
+
+    ticket_code = ticket.get("ticket_code") or "N/A"
+    status = ticket.get("status") or "UNKNOWN"
+    risk_level = ticket.get("risk_level") or "UNKNOWN"
+
+    # Trim heavy internal keys while preserving all verification findings
+    extracted = dict(ticket.get("extracted_data") or {})
+    tool_results = extracted.pop("_tool_results", {})
+    info_flags = extracted.pop("_info_flags", [])
+
+    history_lines: list[str] = []
+    for m in (recent_messages or [])[-8:]:
+        sender = m.get("sender", "system")
+        mtype = m.get("message_type", "text")
+        content = m.get("content") or {}
+        if mtype == "text" and content.get("text"):
+            history_lines.append(f"{sender}: {content['text']}")
+        elif mtype == "ticket_card":
+            history_lines.append(
+                f"agent (ticket_card): status={content.get('status')}, summary={content.get('summary')}"
+            )
+
+    prompt = f"""
+You are a helpful, read-only Vendor Onboarding Compliance Assistant answering a vendor's follow-up question about their completed verification ticket.
+
+STRICT RULES:
+1. Answer concisely, politely, and in plain English STRICTLY based on the ticket's verification data and audit findings below.
+2. NEVER fabricate policies, NEVER claim to override or change the ticket status, and NEVER claim to re-run verification tools.
+3. If the vendor asks to appeal, dispute, or override a PENDING or REJECTED decision, tell them to share their Ticket Code ({ticket_code}) with the Procurement / Human Reviewer team.
+4. Keep your response concise (2-4 sentences or a short plain-text list). Do not use markdown asterisks.
+
+TICKET DATA:
+- Ticket Code: {ticket_code}
+- Status: {status}
+- Risk Level: {risk_level}
+- Submitted Data: {json.dumps(ticket.get("submitted_data") or {}, default=str)}
+- Extracted Document Data: {json.dumps(extracted, default=str)}
+- Tool Verification Results: {json.dumps(tool_results, default=str)}
+- Informational Flags: {json.dumps(info_flags, default=str)}
+- Agent Reasoning: {ticket.get("agent_reasoning") or ""}
+- Drafted Email Notice: {ticket.get("vendor_email_draft") or ""}
+
+RECENT CONVERSATION:
+{chr(10).join(history_lines) if history_lines else "None"}
+
+VENDOR QUESTION:
+{question}
+""".strip()
+
+    response = call_gemini_with_retry(
+        client,
+        model_name,
+        contents=[prompt],
+        config=types.GenerateContentConfig(temperature=0.2),
+    )
+    text = (getattr(response, "text", None) or "").strip()
+    return text or (
+        f"Your ticket {ticket_code} currently has status {status}. "
+        "Please contact the Procurement / Human Reviewer team with this Ticket Code if you need further assistance."
+    )

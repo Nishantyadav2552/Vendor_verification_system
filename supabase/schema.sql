@@ -60,11 +60,16 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     ticket_id UUID NOT NULL REFERENCES public.tickets(id) ON DELETE CASCADE,
     actor TEXT NOT NULL CHECK (actor IN ('agent', 'human_reviewer')),
-    action TEXT NOT NULL CHECK (action IN ('tool_call', 'status_change', 'override')),
+    action TEXT NOT NULL CHECK (action IN ('tool_call', 'status_change', 'override', 'email_sent')),
     details JSONB NOT NULL DEFAULT '{}'::jsonb,
     override_reason TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Ensure existing deployments allow 'email_sent' in audit_logs.action
+ALTER TABLE public.audit_logs DROP CONSTRAINT IF EXISTS audit_logs_action_check;
+ALTER TABLE public.audit_logs ADD CONSTRAINT audit_logs_action_check
+    CHECK (action IN ('tool_call', 'status_change', 'override', 'email_sent'));
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_ticket_id ON public.audit_logs (ticket_id, created_at ASC);
 

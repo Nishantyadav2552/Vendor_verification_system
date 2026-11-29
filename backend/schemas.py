@@ -18,6 +18,10 @@ class ResendEmailRequest(BaseModel):
     email_type: Optional[Literal["ACTION_REQUIRED", "REJECTION_NOTICE", "APPROVAL_CONFIRMATION"]] = None
 
 
+class AskTicketRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+
+
 class DocExtractionResult(BaseModel):
     classified_type: Literal["tax_cert", "bank_proof", "compliance_doc", "unrelated"]
     expected_type: str
