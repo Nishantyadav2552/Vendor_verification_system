@@ -16,7 +16,6 @@ import {
   Layers,
   Loader2,
   LogOut,
-  RotateCcw,
   Send,
   ShieldCheck,
   Terminal,
@@ -424,7 +423,7 @@ export default function VendorPortal() {
       setActiveVendorId(res.vendor_id)
       if (res.already_verified && res.ticket) {
         hydrateFromResumedSession(res)
-      } else if (res.resumed && res.ticket && !prefillScenario) {
+      } else if (res.resumed && res.ticket) {
         hydrateFromResumedSession(res)
       } else {
         resetForNewApplication(true)
@@ -978,36 +977,30 @@ export default function VendorPortal() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <label className="text-xs font-medium text-[#6B7280]">Load Demo Scenario:</label>
-            <select
-              value={selectedScenarioId}
-              onChange={(e) => handleScenarioChange(e.target.value)}
-              disabled={isStreaming}
-              className="rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] focus:border-[#111827] focus:outline-none disabled:opacity-60"
-            >
-              <option value="">-- Select a test scenario --</option>
-              {DEMO_SCENARIOS.map((sc) => (
-                <option key={sc.id} value={sc.id}>
-                  {sc.label}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              disabled={isStreaming}
-              onClick={() => resetForNewApplication(true)}
-              className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-gray-50 disabled:opacity-50"
-            >
-              <RotateCcw className="h-3 w-3 text-[#6B7280]" />
-              New Application
-            </button>
+            {!isSubmitted && !alreadyVerified && !ticket?.status && (
+              <>
+                <label className="text-xs font-medium text-[#6B7280]">Load Demo Scenario:</label>
+                <select
+                  value={selectedScenarioId}
+                  onChange={(e) => handleScenarioChange(e.target.value)}
+                  disabled={isStreaming}
+                  className="rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] focus:border-[#111827] focus:outline-none disabled:opacity-60"
+                >
+                  <option value="">-- Select a test scenario --</option>
+                  {DEMO_SCENARIOS.map((sc) => (
+                    <option key={sc.id} value={sc.id}>
+                      {sc.label}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
 
             <button
               type="button"
               disabled={isStreaming}
               onClick={() => resetForNewApplication(false)}
-              className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1 text-xs font-medium text-[#6B7280] hover:bg-gray-50 hover:text-rose-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs font-medium text-[#6B7280] hover:bg-gray-50 hover:text-rose-700 disabled:opacity-50"
             >
               <LogOut className="h-3 w-3" />
               Switch Vendor

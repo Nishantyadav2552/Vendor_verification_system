@@ -265,16 +265,16 @@ async def submit_vendor_onboarding(
         raise HTTPException(status_code=400, detail="vendor_id and legal_name are required.")
 
     try:
-        finalized = db_client.get_finalized_ticket_for_vendor(clean_vendor_id)
-        if finalized:
-            messages = db_client.get_chat_messages(finalized["id"])
-            audit_logs = db_client.get_audit_logs(finalized["id"])
+        existing_ticket = db_client.get_latest_ticket_for_vendor(clean_vendor_id)
+        if existing_ticket:
+            messages = db_client.get_chat_messages(existing_ticket["id"])
+            audit_logs = db_client.get_audit_logs(existing_ticket["id"])
             return JSONResponse(
                 status_code=200,
                 content={
                     "vendor_id": clean_vendor_id,
                     "already_verified": True,
-                    "ticket": finalized,
+                    "ticket": existing_ticket,
                     "messages": messages,
                     "chat_messages": messages,
                     "audit_logs": audit_logs,

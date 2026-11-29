@@ -79,6 +79,12 @@ class FakeDB:
                 return row
         return None
 
+    def get_latest_ticket_for_vendor(self, vendor_id):
+        for row in reversed(list(self.tickets.values())):
+            if row["vendor_id"] == vendor_id:
+                return row
+        return None
+
     def get_latest_pending_ticket(self, vendor_id):
         for row in reversed(list(self.tickets.values())):
             if row["vendor_id"] == vendor_id and row["status"] == "PENDING":
