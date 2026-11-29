@@ -541,6 +541,137 @@ def verify_bank_registry(
     }
 
 
+_STAMP_GENERIC_WORDS = {
+    "verified",
+    "certified",
+    "official",
+    "seal",
+    "stamp",
+    "authorized",
+    "authorised",
+    "signatory",
+    "signature",
+    "cancelled",
+    "cheque",
+    "bank",
+    "ltd",
+    "pvt",
+    "private",
+    "limited",
+    "inc",
+    "llc",
+    "corp",
+    "co",
+    "company",
+    "iso",
+    "iec",
+    "compliance",
+    "for",
+    "of",
+    "the",
+    "and",
+}
+
+
+def _stamp_tokens(text: str) -> set[str]:
+    tokens = {
+        tok
+        for tok in re.findall(r"[a-z0-9]+", (text or "").lower())
+        if len(tok) > 1 and tok not in _STAMP_GENERIC_WORDS
+    }
+    return tokens
+
+
+def verify_stamp_signature(
+    extracted_data: dict[str, Any],
+    submitted_data: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Deterministic evaluation of visual_authenticity extracted during document parsing
+    for bank_proof and compliance_doc (0 extra Gemini API calls).
+    """
+    slot_labels = {
+        "bank_proof": "Bank Proof",
+        "compliance_doc": "Compliance Document",
+    }
+    submitted_name = str(submitted_data.get("legal_name") or "").strip()
+
+    missing_slots: list[str] = []
+    missing_msgs: list[str] = []
+    mismatch_msgs: list[str] = []
+    evaluated_count = 0
+
+    for slot in ("bank_proof", "compliance_doc"):
+        doc = extracted_data.get(slot)
+        if not isinstance(doc, dict):
+            continue
+        if doc.get("matches_expected_type") is False:
+            continue
+        va = doc.get("visual_authenticity")
+        if not isinstance(va, dict):
+            continue
+
+        evaluated_count += 1
+        has_sig = bool(va.get("has_signature"))
+        has_stamp = bool(va.get("has_stamp_or_seal"))
+        stamp_text = str(va.get("stamp_text") or "").strip()
+
+        if not has_sig and not has_stamp:
+            missing_slots.append(slot)
+            missing_msgs.append(
+                f"{slot_labels[slot]} is missing both an authorized signature and a company/bank stamp."
+            )
+            continue
+
+        if stamp_text:
+            s_tokens = _stamp_tokens(stamp_text)
+            if s_tokens:
+                candidate_names = [
+                    submitted_name,
+                    str(doc.get("entity_name") or ""),
+                    str(doc.get("trade_name") or ""),
+                    str(doc.get("account_holder_name") or ""),
+                    str(doc.get("notes") or ""),
+                ]
+                ref_tokens: set[str] = set()
+                for cand in candidate_names:
+                    ref_tokens.update(_stamp_tokens(cand))
+                if ref_tokens and not (s_tokens & ref_tokens):
+                    mismatch_msgs.append(
+                        f"{slot_labels[slot]} stamp '{stamp_text}' contradicts '{submitted_name or 'submitted entity'}'."
+                    )
+
+    if mismatch_msgs:
+        return {
+            "status": "FAIL",
+            "passed": False,
+            "issue_type": "STAMP_MISMATCH",
+            "missing_slots": missing_slots,
+            "message": "Stamp mismatch: " + " ".join(mismatch_msgs),
+        }
+
+    if missing_slots:
+        return {
+            "status": "FAIL",
+            "passed": False,
+            "issue_type": "MISSING_STAMP_SIGNATURE",
+            "missing_slots": missing_slots,
+            "message": "Unsigned document: " + " ".join(missing_msgs),
+        }
+
+    return {
+        "status": "PASS",
+        "passed": True,
+        "issue_type": "NONE",
+        "missing_slots": [],
+        "message": (
+            "Stamp & signature detected and consistent."
+            if evaluated_count > 0
+            else "Stamp & signature check passed."
+        ),
+    }
+
+
 # ---------------------------------------------------------------------------
 # B. AI / Multimodal Tools (gemini-4-hydrogen via google-genai)
 # ---------------------------------------------------------------------------
@@ -590,7 +721,13 @@ Tasks:
    - account_number
    - bank_code (IFSC or Routing Number)
    - expiry_date (prefer YYYY-MM-DD format if clearly stated)
-4. Provide a confidence score between 0.0 and 1.0 and concise notes summarizing what the document is.
+4. Inspect the document visually for stamps, seals, and signatures, and populate `visual_authenticity`:
+   - has_signature (boolean: true if a handwritten-style or digital signature stroke/mark is visible)
+   - has_stamp_or_seal (boolean: true if an official company, bank, or regulatory stamp/seal is visible)
+   - stamp_text (string or null: any company/bank/organization name readable inside the stamp/seal)
+   - signatory_name (string or null: printed name near the signature if visible)
+   - authenticity_notes (concise string, e.g., "Circular company seal and handwritten-style signature detected" or "Signature block is blank")
+5. Provide a confidence score between 0.0 and 1.0 and concise notes summarizing what the document is.
 """.strip()
 
     response = call_gemini_with_retry(
@@ -691,6 +828,12 @@ For each attached document slot provided:
 - Classify the document into: "tax_cert", "bank_proof", "compliance_doc", or "unrelated".
 - Set matches_expected_type = true ONLY if classified_type matches the slot name.
 - Extract: entity_name, trade_name, tax_id, account_holder_name, account_number, bank_code, expiry_date (YYYY-MM-DD preferred).
+- Populate `visual_authenticity` for each document:
+  * has_signature (boolean)
+  * has_stamp_or_seal (boolean)
+  * stamp_text (string or null: company/bank name readable inside the stamp/seal)
+  * signatory_name (string or null: printed name near the signature if visible)
+  * authenticity_notes (concise description, e.g., "Circular company seal and signature detected" or "Signature block is blank")
 - Provide confidence (0.0 to 1.0) and brief descriptive notes.
 
 Return a BatchDocExtractionResult JSON object with fields tax_cert, bank_proof, compliance_doc (populate only the slots that were attached).

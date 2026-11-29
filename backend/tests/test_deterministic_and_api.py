@@ -22,6 +22,7 @@ from tools import (  # noqa: E402
     validate_jurisdiction_format,
     verify_bank_registry,
     verify_gst_registry,
+    verify_stamp_signature,
 )
 
 
@@ -544,6 +545,84 @@ def test_mock_registry_3_state_tools():
     assert b_skip["status"] == "SKIPPED"
     assert b_skip["flag_type"] == "INFO"
     assert b_skip["passed"] is True
+
+
+def test_verify_stamp_signature_3_states():
+    sub = {"legal_name": "NovaGrid Systems Pvt Ltd"}
+
+    # 1. Valid stamp & signature -> PASS
+    ok = verify_stamp_signature(
+        {
+            "bank_proof": {
+                "matches_expected_type": True,
+                "account_holder_name": "NovaGrid Systems Pvt Ltd",
+                "visual_authenticity": {
+                    "has_signature": True,
+                    "has_stamp_or_seal": True,
+                    "stamp_text": "VERIFIED NOVAGRID SYSTEMS PVT LTD",
+                    "signatory_name": "Authorised Signatory",
+                    "authenticity_notes": "Circular stamp and signature detected",
+                },
+            },
+            "compliance_doc": {
+                "matches_expected_type": True,
+                "entity_name": "NovaGrid Systems Pvt Ltd",
+                "visual_authenticity": {
+                    "has_signature": True,
+                    "has_stamp_or_seal": True,
+                    "stamp_text": "NOVAGRID SYSTEMS PVT LTD",
+                    "signatory_name": "Compliance Lead",
+                    "authenticity_notes": "Seal and signature present",
+                },
+            },
+        },
+        sub,
+    )
+    assert ok["status"] == "PASS"
+    assert ok["passed"] is True
+
+    # 2. Missing both stamp and signature -> MISSING_STAMP_SIGNATURE (fixable)
+    unsigned = verify_stamp_signature(
+        {
+            "bank_proof": {
+                "matches_expected_type": True,
+                "account_holder_name": "NovaGrid Systems Pvt Ltd",
+                "visual_authenticity": {
+                    "has_signature": False,
+                    "has_stamp_or_seal": False,
+                    "stamp_text": None,
+                    "signatory_name": None,
+                    "authenticity_notes": "Signature & stamp block is blank",
+                },
+            }
+        },
+        sub,
+    )
+    assert unsigned["status"] == "FAIL"
+    assert unsigned["passed"] is False
+    assert unsigned["issue_type"] == "MISSING_STAMP_SIGNATURE"
+    assert unsigned["missing_slots"] == ["bank_proof"]
+
+    # 3. Stamp contradicts legal name -> STAMP_MISMATCH
+    mismatch = verify_stamp_signature(
+        {
+            "bank_proof": {
+                "matches_expected_type": True,
+                "account_holder_name": "NovaGrid Systems Pvt Ltd",
+                "visual_authenticity": {
+                    "has_signature": True,
+                    "has_stamp_or_seal": True,
+                    "stamp_text": "OMEGA LOGISTICS ENTERPRISES",
+                    "signatory_name": "John Doe",
+                    "authenticity_notes": "Stamp belongs to different entity",
+                },
+            }
+        },
+        sub,
+    )
+    assert mismatch["status"] == "FAIL"
+    assert mismatch["passed"] is False
+    assert mismatch["issue_type"] == "STAMP_MISMATCH"
 
 
 async def test_langgraph_all_scenarios():
@@ -1296,5 +1375,6 @@ if __name__ == "__main__":
     test_gemini_retry_on_503()
     test_document_parsing_cache()
     test_mock_registry_3_state_tools()
+    test_verify_stamp_signature_3_states()
     asyncio.run(run_all_async())
     print("ALL BACKEND TESTS PASSED")

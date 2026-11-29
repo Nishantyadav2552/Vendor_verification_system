@@ -22,6 +22,14 @@ class AskTicketRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
 
 
+class VisualAuthenticityResult(BaseModel):
+    has_signature: bool = False
+    has_stamp_or_seal: bool = False
+    stamp_text: Optional[str] = None
+    signatory_name: Optional[str] = None
+    authenticity_notes: str = ""
+
+
 class DocExtractionResult(BaseModel):
     classified_type: Literal["tax_cert", "bank_proof", "compliance_doc", "unrelated"]
     expected_type: str
@@ -33,6 +41,7 @@ class DocExtractionResult(BaseModel):
     account_number: Optional[str] = None
     bank_code: Optional[str] = None
     expiry_date: Optional[str] = None
+    visual_authenticity: Optional[VisualAuthenticityResult] = None
     confidence: float = Field(..., ge=0.0, le=1.0)
     notes: str = ""
 

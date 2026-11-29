@@ -81,6 +81,71 @@ def _draw_footer(c: canvas.Canvas, doc_ref: str) -> None:
     c.drawRightString(width - 0.65 * inch, 0.62 * inch, "Electronically Generated Compliance Specimen")
 
 
+def _draw_stamp_and_signature(
+    c: canvas.Canvas,
+    stamp_org: str,
+    signatory_label: str = "Authorized Signatory",
+    y_base: float = 1.45 * inch,
+    unsigned: bool = False,
+) -> None:
+    width, _ = LETTER
+    if unsigned:
+        # Empty signature & stamp block for testing unsigned document detection
+        c.saveState()
+        c.setStrokeColor(colors.HexColor("#94a3b8"))
+        c.setDash(3, 3)
+        c.rect(width - 3.3 * inch, y_base - 0.25 * inch, 2.65 * inch, 0.95 * inch, fill=0, stroke=1)
+        c.setDash()
+        c.setFillColor(colors.HexColor("#64748b"))
+        c.setFont("Helvetica", 8)
+        c.drawCentredString(width - 1.97 * inch, y_base + 0.28 * inch, "[ SIGNATURE & STAMP BLOCK EMPTY ]")
+        c.line(width - 3.05 * inch, y_base - 0.02 * inch, width - 0.9 * inch, y_base - 0.02 * inch)
+        c.drawCentredString(width - 1.97 * inch, y_base - 0.17 * inch, signatory_label)
+        c.restoreState()
+        return
+
+    # Vector Company / Bank Stamp (muted navy/blue ink)
+    c.saveState()
+    ink = colors.HexColor("#1e3a8a")
+    c.setStrokeColor(ink)
+    c.setFillColor(colors.Color(0.12, 0.23, 0.54, alpha=0.07))
+    cx, cy = 1.85 * inch, y_base + 0.25 * inch
+    c.setLineWidth(1.6)
+    c.circle(cx, cy, 0.54 * inch, fill=1, stroke=1)
+    c.setLineWidth(0.7)
+    c.circle(cx, cy, 0.46 * inch, fill=0, stroke=1)
+    c.setFillColor(ink)
+    c.setFont("Helvetica-Bold", 6.5)
+    c.drawCentredString(cx, cy + 0.16 * inch, "VERIFIED")
+    c.setFont("Helvetica-Bold", 6)
+    short_org = (stamp_org or "OFFICIAL")[:26].upper()
+    c.drawCentredString(cx, cy - 0.02 * inch, short_org)
+    c.setFont("Helvetica", 5.5)
+    c.drawCentredString(cx, cy - 0.20 * inch, "OFFICIAL SEAL")
+    c.restoreState()
+
+    # Stylized handwritten-style vector signature above Authorized Signatory line
+    c.saveState()
+    sig_x = width - 2.95 * inch
+    sig_y = y_base + 0.12 * inch
+    c.setStrokeColor(colors.HexColor("#0f172a"))
+    c.setLineWidth(1.4)
+    p = c.beginPath()
+    p.moveTo(sig_x, sig_y)
+    p.curveTo(sig_x + 22, sig_y + 24, sig_x + 36, sig_y - 10, sig_x + 56, sig_y + 14)
+    p.curveTo(sig_x + 74, sig_y + 28, sig_x + 88, sig_y - 4, sig_x + 114, sig_y + 10)
+    p.curveTo(sig_x + 128, sig_y + 16, sig_x + 142, sig_y + 4, sig_x + 160, sig_y + 8)
+    c.drawPath(p, stroke=1, fill=0)
+
+    c.setLineWidth(0.8)
+    c.setStrokeColor(colors.HexColor("#475569"))
+    c.line(sig_x - 8, y_base - 0.02 * inch, sig_x + 170, y_base - 0.02 * inch)
+    c.setFillColor(colors.HexColor("#334155"))
+    c.setFont("Helvetica-Bold", 8.5)
+    c.drawCentredString(sig_x + 81, y_base - 0.18 * inch, signatory_label)
+    c.restoreState()
+
+
 def create_gst_certificate(
     filepath: Path,
     legal_name: str,
@@ -117,6 +182,7 @@ def create_gst_certificate(
         y,
         "This certificate is issued under Section 25 of the Central Goods and Services Tax Act, 2017.",
     )
+    _draw_stamp_and_signature(c, legal_name, "Tax Registrar / Authorized Signatory")
     _draw_footer(c, f"GST-{gstin}")
     c.save()
 
@@ -129,6 +195,7 @@ def create_cancelled_cheque(
     bank_name: str,
     branch: str,
     account_type: str = "Current Account",
+    unsigned: bool = False,
 ) -> None:
     c = canvas.Canvas(str(filepath), pagesize=LETTER)
     width, _ = LETTER
@@ -186,6 +253,13 @@ def create_cancelled_cheque(
             ("Account Type", account_type),
         ],
     )
+    _draw_stamp_and_signature(
+        c,
+        account_holder if not unsigned else "",
+        f"For {account_holder} — Authorised Signatory",
+        y_base=1.35 * inch,
+        unsigned=unsigned,
+    )
     _draw_footer(c, f"CHQ-{account_number}")
     c.save()
 
@@ -227,6 +301,7 @@ def create_iso_compliance_cert(
         y,
         f"Issued to {company_name}. Valid through {expiry_date.isoformat()} subject to surveillance audits.",
     )
+    _draw_stamp_and_signature(c, company_name, "Compliance Lead / Certifying Officer")
     _draw_footer(c, cert_number)
     c.save()
 
@@ -403,6 +478,17 @@ def generate_all() -> None:
         cert_number="ISO-27001-CS-7740",
         issue_date=today - timedelta(days=60),
         expiry_date=valid_expiry,
+    )
+
+    # 6. Unsigned Bank Proof specimen for testing MISSING_STAMP_SIGNATURE detection
+    create_cancelled_cheque(
+        MOCK_DOCS_DIR / "unsigned_bank_proof.pdf",
+        account_holder="NovaGrid Systems Pvt Ltd",
+        account_number="50200048192034",
+        ifsc_code="HDFC0001234",
+        bank_name="HDFC Bank Ltd",
+        branch="Bellandur, Bengaluru",
+        unsigned=True,
     )
 
     print(f"Generated mock PDFs in: {MOCK_DOCS_DIR}")

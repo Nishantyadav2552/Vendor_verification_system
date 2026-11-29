@@ -24,6 +24,7 @@ from tools import (
     validate_jurisdiction_format,
     verify_bank_registry,
     verify_gst_registry,
+    verify_stamp_signature,
 )
 
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -34,6 +35,7 @@ TOOL_LABELS = {
     "parse_compliance_doc": "Parse & Classify Compliance Document",
     "validate_jurisdiction_format": "Jurisdiction Format Validation",
     "check_document_expiry": "Compliance Expiry Check",
+    "verify_stamp_signature": "Stamp & Signature Authenticity",
     "verify_gst_registry": "GST Registry Lookup",
     "verify_bank_registry": "Bank / IFSC Registry Lookup",
     "check_duplicates_watchlist": "Sanctions Watchlist & Duplicate Check",
@@ -181,6 +183,29 @@ def _collect_failed_checks(state: OnboardingState) -> list[dict[str, Any]]:
             }
         )
 
+    stamp_sig = tr.get("verify_stamp_signature")
+    if stamp_sig and stamp_sig.get("status") == "FAIL":
+        issue_type = stamp_sig.get("issue_type")
+        if issue_type == "STAMP_MISMATCH":
+            failed.append(
+                {
+                    "check": "verify_stamp_signature",
+                    "title": "Stamp Name Mismatch",
+                    "severity": "stamp_mismatch",
+                    "detail": stamp_sig.get("message", "Stamp name contradicts submitted entity."),
+                }
+            )
+        else:
+            failed.append(
+                {
+                    "check": "verify_stamp_signature",
+                    "title": "Missing Stamp & Signature",
+                    "severity": "fixable",
+                    "missing_slots": stamp_sig.get("missing_slots") or ["bank_proof"],
+                    "detail": stamp_sig.get("message", "Document is missing stamp and signature."),
+                }
+            )
+
     return failed
 
 
@@ -256,6 +281,22 @@ def _build_fix_widget(
                 "title": f"Correct {country} Format Details",
                 "description": item["detail"],
                 "fields": field_specs,
+                "round": clarification_round + 1,
+                "allow_skip": True,
+            }
+
+    for item in failed_checks:
+        if item["check"] == "verify_stamp_signature" and item.get("severity") == "fixable":
+            target_slot = (item.get("missing_slots") or ["bank_proof"])[0]
+            slot_label = {
+                "bank_proof": "Bank Proof / Cancelled Cheque",
+                "compliance_doc": "Compliance Certificate (e.g. ISO / SOC 2)",
+            }.get(target_slot, target_slot)
+            return {
+                "widget_type": "reupload",
+                "target_slot": target_slot,
+                "title": f"Re-upload Signed & Stamped {slot_label}",
+                "description": item["detail"],
                 "round": clarification_round + 1,
                 "allow_skip": True,
             }
@@ -422,6 +463,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 "parse_compliance_doc",
                 "validate_jurisdiction_format",
                 "check_document_expiry",
+                "verify_stamp_signature",
                 "verify_gst_registry",
                 "verify_bank_registry",
                 "check_duplicates_watchlist",
@@ -484,6 +526,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 affected_tools.extend(
                     [
                         "validate_jurisdiction_format",
+                        "verify_stamp_signature",
                         "verify_gst_registry",
                         "verify_bank_registry",
                         "check_duplicates_watchlist",
@@ -517,11 +560,12 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                     if parse_key not in affected_tools:
                         affected_tools.append(parse_key)
                     if slot == "compliance_doc":
-                        affected_tools.append("check_document_expiry")
+                        affected_tools.extend(["check_document_expiry", "verify_stamp_signature"])
                     else:
                         affected_tools.extend(
                             [
                                 "validate_jurisdiction_format",
+                                "verify_stamp_signature",
                                 "verify_gst_registry",
                                 "verify_bank_registry",
                                 "check_duplicates_watchlist",
@@ -537,6 +581,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 "parse_compliance_doc",
                 "validate_jurisdiction_format",
                 "check_document_expiry",
+                "verify_stamp_signature",
                 "verify_gst_registry",
                 "verify_bank_registry",
                 "check_duplicates_watchlist",
@@ -802,6 +847,14 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 lambda r: ("pass" if r.get("passed") else "flag", r.get("message", "")),
             )
 
+        # 5b: Deterministic Stamp & Signature Authenticity check (0 extra API calls)
+        if "verify_stamp_signature" in affected:
+            await _run_and_emit(
+                "verify_stamp_signature",
+                lambda: verify_stamp_signature(extracted_data, submitted_data),
+                lambda r: ("pass" if r.get("passed") else "flag", r.get("message", "")),
+            )
+
         # 6a: Mock GST Registry Lookup (3-state: PASS | FAIL | SKIPPED)
         if "verify_gst_registry" in affected:
             tax_doc = extracted_data.get("tax_cert") or {}
@@ -930,6 +983,9 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             return "approve"
 
         if skip_requested:
+            return "pending_review"
+
+        if any(fc.get("severity") == "stamp_mismatch" for fc in failed):
             return "pending_review"
 
         # If ONLY soft variation (DBA ambiguity) remains and vendor already had a clarification round,

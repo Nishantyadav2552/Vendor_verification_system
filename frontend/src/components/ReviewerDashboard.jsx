@@ -499,55 +499,109 @@ export default function ReviewerDashboard() {
         {/* Scrollable Tab Content */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
           {inspectorTab === 'comparison' && (
-            <div className="overflow-hidden rounded-md border border-[#E5E7EB]">
-              <table className="min-w-full divide-y divide-[#E5E7EB] text-xs">
-                <thead className="bg-[#F8F9FA] text-[#6B7280] font-medium">
-                  <tr>
-                    <th className="px-3 py-2 text-left">Field</th>
-                    <th className="px-3 py-2 text-left">Submitted</th>
-                    <th className="px-3 py-2 text-left">Extracted</th>
-                    <th className="px-3 py-2 text-left">Match</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E5E7EB] bg-white">
-                  {comparisonRows.map((row) => {
-                    const cellTint =
-                      row.classification === 'HARD_CONFLICT'
-                        ? 'bg-rose-50/60'
-                        : row.classification === 'SOFT_VARIATION'
-                        ? 'bg-amber-50/50'
-                        : ''
-                    const badgeCls =
-                      row.classification === 'HARD_CONFLICT'
-                        ? 'bg-rose-50 text-rose-700 border-rose-200'
-                        : row.classification === 'SOFT_VARIATION'
-                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            <div className="space-y-3">
+              <div className="overflow-hidden rounded-md border border-[#E5E7EB]">
+                <table className="min-w-full divide-y divide-[#E5E7EB] text-xs">
+                  <thead className="bg-[#F8F9FA] text-[#6B7280] font-medium">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Field</th>
+                      <th className="px-3 py-2 text-left">Submitted</th>
+                      <th className="px-3 py-2 text-left">Extracted</th>
+                      <th className="px-3 py-2 text-left">Match</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E7EB] bg-white">
+                    {comparisonRows.map((row) => {
+                      const cellTint =
+                        row.classification === 'HARD_CONFLICT'
+                          ? 'bg-rose-50/60'
+                          : row.classification === 'SOFT_VARIATION'
+                          ? 'bg-amber-50/50'
+                          : ''
+                      const badgeCls =
+                        row.classification === 'HARD_CONFLICT'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : row.classification === 'SOFT_VARIATION'
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
 
-                    return (
-                      <tr key={row.label} className={cellTint}>
-                        <td className="px-3 py-2 font-medium text-[#111827]">{row.label}</td>
-                        <td className="px-3 py-2 font-mono text-xs text-[#6B7280] break-all">
-                          {row.submitted}
-                        </td>
-                        <td className="px-3 py-2 font-mono text-xs text-[#111827] break-all">
-                          {row.extracted}
-                        </td>
-                        <td className="px-3 py-2">
-                          <span
-                            className={`inline-block rounded-md border px-1.5 py-0.5 font-mono text-xs font-medium ${badgeCls}`}
-                          >
-                            {row.classification}
-                          </span>
-                          {!compact && row.reason && (
-                            <p className="mt-1 text-xs text-[#6B7280]">{row.reason}</p>
-                          )}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
+                      return (
+                        <tr key={row.label} className={cellTint}>
+                          <td className="px-3 py-2 font-medium text-[#111827]">{row.label}</td>
+                          <td className="px-3 py-2 font-mono text-xs text-[#6B7280] break-all">
+                            {row.submitted}
+                          </td>
+                          <td className="px-3 py-2 font-mono text-xs text-[#111827] break-all">
+                            {row.extracted}
+                          </td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`inline-block rounded-md border px-1.5 py-0.5 font-mono text-xs font-medium ${badgeCls}`}
+                            >
+                              {row.classification}
+                            </span>
+                            {!compact && row.reason && (
+                              <p className="mt-1 text-xs text-[#6B7280]">{row.reason}</p>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Document Authenticity (Stamp & Signature) */}
+              {['tax_cert', 'bank_proof', 'compliance_doc'].some(
+                (slot) => t.extracted_data?.[slot]?.visual_authenticity
+              ) && (
+                <div className="rounded-md border border-[#E5E7EB] bg-white overflow-hidden">
+                  <div className="border-b border-[#E5E7EB] bg-[#F8F9FA] px-3 py-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                      Document Authenticity (Stamp &amp; Signature)
+                    </span>
+                  </div>
+                  <div className="divide-y divide-[#E5E7EB]">
+                    {['tax_cert', 'bank_proof', 'compliance_doc'].map((slot) => {
+                      const va = t.extracted_data?.[slot]?.visual_authenticity
+                      if (!va) return null
+                      return (
+                        <div
+                          key={slot}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                        >
+                          <span className="font-mono font-medium text-[#111827]">{slot}</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`rounded border px-1.5 py-0.5 font-mono text-xs ${
+                                va.has_signature
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : 'border-amber-200 bg-amber-50 text-amber-700'
+                              }`}
+                            >
+                              Signature: {va.has_signature ? 'Detected' : 'Missing'}
+                            </span>
+                            <span
+                              className={`rounded border px-1.5 py-0.5 font-mono text-xs ${
+                                va.has_stamp_or_seal
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : 'border-amber-200 bg-amber-50 text-amber-700'
+                              }`}
+                            >
+                              Stamp: {va.has_stamp_or_seal ? 'Detected' : 'Missing'}
+                            </span>
+                            {va.stamp_text && (
+                              <span className="rounded border border-[#E5E7EB] bg-[#F8F9FA] px-1.5 py-0.5 font-mono text-xs text-[#111827]">
+                                {va.stamp_text}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
