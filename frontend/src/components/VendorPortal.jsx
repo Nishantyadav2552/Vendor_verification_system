@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -16,6 +16,7 @@ import {
   Layers,
   Loader2,
   LogOut,
+  Mail,
   Send,
   ShieldCheck,
   Terminal,
@@ -84,6 +85,34 @@ function formatDuration(ms) {
   if (ms == null) return null
   if (ms < 1000) return `${Math.round(ms)}ms`
   return `${(ms / 1000).toFixed(2)}s`
+}
+
+const TOOL_STATUS_MESSAGES = {
+  parse_tax_cert: 'Parsing uploaded documents...',
+  parse_bank_proof: 'Parsing uploaded documents...',
+  parse_compliance_doc: 'Parsing uploaded documents...',
+  validate_jurisdiction_format: 'Validating GSTIN & IFSC format...',
+  check_document_expiry: 'Checking compliance document expiry...',
+  verify_gst_registry: 'Querying GST registry...',
+  verify_bank_registry: 'Verifying bank & IFSC registry...',
+  check_duplicates_watchlist: 'Screening watchlist & duplicate records...',
+  cross_verify_fields: 'Cross-verifying entity details...',
+}
+
+function parseReasoningLines(rawText) {
+  if (!rawText) return []
+  return String(rawText)
+    .split(/\r?\n+/)
+    .map((line) =>
+      line
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/\*([^*]+)\*/g, '$1')
+        .replace(/__([^_]+)__/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/^\s*[-*•]\s+/, '')
+        .trim()
+    )
+    .filter(Boolean)
 }
 
 function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, onClear, onPreview }) {
@@ -230,7 +259,14 @@ export default function VendorPortal() {
   const [fixExplanation, setFixExplanation] = useState('')
   const [fixFile, setFixFile] = useState(null)
   const [copiedTicketId, setCopiedTicketId] = useState(false)
+  const [copiedTicketCode, setCopiedTicketCode] = useState(false)
+  const [expandedEmailIds, setExpandedEmailIds] = useState({})
   const [previewDoc, setPreviewDoc] = useState(null)
+  const chatBottomRef = useRef(null)
+
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [chatHistory, isStreaming, liveStatusMsg, activeFixWidget, streamError])
 
   const closePreviewDoc = () => {
     if (previewDoc?.isObjectUrl && previewDoc?.url) {
@@ -493,6 +529,10 @@ export default function VendorPortal() {
     if (eventName === 'tool_start') {
       const now = performance.now()
       const ts = new Date().toLocaleTimeString([], { hour12: false })
+      const friendlyMsg =
+        TOOL_STATUS_MESSAGES[data.tool] ||
+        (data.label ? `${data.label}...` : 'Running verification check...')
+      setLiveStatusMsg(friendlyMsg)
       setTracker((prev) => ({
         ...prev,
         [data.tool]: {
@@ -581,6 +621,7 @@ export default function VendorPortal() {
             status: finalTicket.status,
             risk_level: finalTicket.risk_level,
             summary: data.summary,
+            agent_reasoning: finalTicket.agent_reasoning || '',
             vendor_email_draft: finalTicket.vendor_email_draft,
             contact_email: finalTicket?.submitted_data?.contact_email || formData.contact_email || '',
             email_dispatch: data.dispatched_email || null,
@@ -1157,65 +1198,188 @@ export default function VendorPortal() {
 
               if (msg.message_type === 'ticket_card') {
                 const tc = msg.content || {}
+                const headerTint =
+                  tc.status === 'APPROVED'
+                    ? 'bg-emerald-50/50'
+                    : tc.status === 'REJECTED'
+                    ? 'bg-rose-50/50'
+                    : 'bg-amber-50/50'
+                const reasoningLines = parseReasoningLines(
+                  tc.agent_reasoning || ticket?.agent_reasoning || tc.summary
+                )
+                const passedSteps = INITIAL_STEPS.filter(
+                  (s) => tracker[s.id]?.status === 'pass'
+                ).map((s) => s.id.replace(/_/g, ' '))
+                const failedChecks = Array.isArray(tc.failed_checks) ? tc.failed_checks : []
+                const infoFlags =
+                  Array.isArray(tc.info_flags) && tc.info_flags.length > 0
+                    ? tc.info_flags
+                    : Array.isArray(ticket?.extracted_data?._info_flags)
+                    ? ticket.extracted_data._info_flags
+                    : []
+                const recipientEmail =
+                  tc.contact_email ||
+                  tc.email_dispatch?.recipient_email ||
+                  formData.contact_email ||
+                  'vendor-noreply@example.com'
+                const emailExpanded = Boolean(expandedEmailIds[msg.id])
+
                 return (
                   <div
                     key={msg.id}
-                    className="rounded-lg border border-[#E5E7EB] bg-white p-4 shadow-xs space-y-3"
+                    className="bg-white border border-gray-200 rounded-lg overflow-hidden shadow-xs"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E7EB] pb-2.5">
-                      <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
-                          Verification Ticket
-                        </p>
-                        <p className="font-mono text-sm font-semibold text-[#111827]">
-                          {tc.ticket_code}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
+                    {/* 1. Header Strip */}
+                    <div
+                      className={`px-5 py-3.5 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 ${headerTint}`}
+                    >
+                      <div className="flex items-center gap-2">
                         <StatusBadge status={tc.status} />
                         <RiskBadge riskLevel={tc.risk_level} />
                       </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-sm font-semibold text-gray-900">
+                          {tc.ticket_code}
+                        </span>
+                        {tc.ticket_code && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(tc.ticket_code)
+                              setCopiedTicketCode(tc.ticket_code)
+                              setTimeout(() => setCopiedTicketCode(false), 1800)
+                            }}
+                            className="inline-flex items-center justify-center rounded border border-gray-200 bg-white p-1 text-gray-500 hover:text-gray-900 hover:bg-gray-50"
+                            title="Copy Ticket Code"
+                          >
+                            {copiedTicketCode === tc.ticket_code ? (
+                              <Check className="h-3 w-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    <p className="text-xs text-[#111827] leading-relaxed">{tc.summary}</p>
+                    {/* 2. Decision Summary */}
+                    <div className="px-5 py-4 border-b border-gray-100">
+                      <p className="text-xs font-medium uppercase tracking-wider text-gray-500 mb-1.5">
+                        Verification Verdict
+                      </p>
+                      <div className="space-y-1.5">
+                        {reasoningLines.length > 0 ? (
+                          reasoningLines.map((line, idx) => (
+                            <p key={idx} className="text-sm text-gray-800 leading-relaxed">
+                              {line}
+                            </p>
+                          ))
+                        ) : (
+                          <p className="text-sm text-gray-800 leading-relaxed">{tc.summary}</p>
+                        )}
+                      </div>
+                    </div>
 
-                    {Array.isArray(tc.info_flags) && tc.info_flags.length > 0 && (
-                      <div className="rounded-md border border-slate-200 bg-slate-100/80 p-2.5 space-y-1">
-                        <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                          Decision &amp; Registry Notes (Info)
+                    {/* 3. Structured Findings & Info Flags */}
+                    {(passedSteps.length > 0 || failedChecks.length > 0 || infoFlags.length > 0) && (
+                      <div className="px-5 py-4 border-b border-gray-100 space-y-3">
+                        <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+                          Structured Findings
                         </p>
-                        {tc.info_flags.map((inf, idx) => (
-                          <div key={idx} className="text-xs text-slate-700">
-                            <span className="font-semibold">{inf.title}:</span> {inf.message}
-                          </div>
-                        ))}
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {passedSteps.length > 0 && (
+                            <div className="flex items-start gap-2 rounded-md border border-emerald-200/80 bg-emerald-50/40 px-3 py-2">
+                              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-gray-900">
+                                  Passed Checks ({passedSteps.length})
+                                </p>
+                                <p className="text-xs text-gray-600 capitalize">
+                                  {passedSteps.join(', ')}
+                                </p>
+                              </div>
+                            </div>
+                          )}
+
+                          {failedChecks.map((fc, idx) => (
+                            <div
+                              key={`fc-${idx}`}
+                              className={`flex items-start gap-2 rounded-md border px-3 py-2 ${
+                                tc.status === 'REJECTED'
+                                  ? 'border-rose-200 bg-rose-50/50'
+                                  : 'border-amber-200 bg-amber-50/50'
+                              }`}
+                            >
+                              {tc.status === 'REJECTED' ? (
+                                <XCircle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+                              ) : (
+                                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                              )}
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-gray-900">{fc.title}</p>
+                                <p className="text-xs text-gray-600">{fc.detail}</p>
+                              </div>
+                            </div>
+                          ))}
+
+                          {infoFlags.map((inf, idx) => (
+                            <div
+                              key={`inf-${idx}`}
+                              className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2"
+                            >
+                              <Info className="h-4 w-4 text-slate-500 shrink-0 mt-0.5" />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="text-xs font-semibold text-gray-900">{inf.title}</p>
+                                  <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600">
+                                    Skipped · Info
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-600 mt-0.5">{inf.message}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
 
-                    {Array.isArray(tc.failed_checks) && tc.failed_checks.length > 0 && (
-                      <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5 space-y-1">
-                        <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
-                          Flagged Checks
-                        </p>
-                        {tc.failed_checks.map((fc, idx) => (
-                          <div key={idx} className="text-xs text-[#111827]">
-                            <span className="font-semibold">{fc.title}:</span>{' '}
-                            <span className="text-[#6B7280]">{fc.detail}</span>
-                          </div>
-                        ))}
+                    {/* 4. Footer / Action & Email Status */}
+                    <div className="px-5 py-3 bg-gray-50/70 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs text-gray-500 min-w-0">
+                        <Mail className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                        <span className="truncate">
+                          Notification dispatched to{' '}
+                          <span className="font-mono text-gray-700">{recipientEmail}</span>{' '}
+                          (Simulated)
+                        </span>
                       </div>
-                    )}
+                      {tc.vendor_email_draft && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedEmailIds((prev) => ({
+                              ...prev,
+                              [msg.id]: !prev[msg.id],
+                            }))
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-gray-900"
+                        >
+                          {emailExpanded ? 'Hide Email' : 'View Full Email'}
+                        </button>
+                      )}
+                    </div>
 
-                    {tc.vendor_email_draft && (
-                      <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
-                            Vendor Action Notice
+                    {/* Inline Email Preview Drawer (toggled by View Full Email) */}
+                    {tc.vendor_email_draft && emailExpanded && (
+                      <div className="border-t border-gray-200 bg-white px-5 py-3.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-medium uppercase tracking-wider text-gray-500">
+                            Dispatched Vendor Notice
                           </span>
                           <button
                             type="button"
                             onClick={() => copyEmailNotice(tc.vendor_email_draft)}
-                            className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 text-xs font-medium text-[#111827] hover:bg-gray-50"
+                            className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-0.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
                           >
                             {copiedTicketId ? (
                               <>
@@ -1224,23 +1388,15 @@ export default function VendorPortal() {
                               </>
                             ) : (
                               <>
-                                <Copy className="h-3 w-3 text-[#6B7280]" />
+                                <Copy className="h-3 w-3 text-gray-500" />
                                 Copy
                               </>
                             )}
                           </button>
                         </div>
-                        <pre className="whitespace-pre-wrap font-sans text-xs text-[#111827] leading-relaxed">
+                        <pre className="whitespace-pre-wrap rounded-md border border-gray-200 bg-[#F8F9FA] p-3 font-sans text-xs text-gray-800 leading-relaxed">
                           {tc.vendor_email_draft}
                         </pre>
-                        <p className="mt-2 border-t border-[#E5E7EB] pt-2 font-mono text-xs text-[#6B7280]">
-                          Notification dispatched to{' '}
-                          {tc.contact_email ||
-                            tc.email_dispatch?.recipient_email ||
-                            formData.contact_email ||
-                            'vendor-noreply@example.com'}{' '}
-                          (Simulated)
-                        </p>
                       </div>
                     )}
                   </div>
@@ -1505,6 +1661,21 @@ export default function VendorPortal() {
                 )}
               </div>
             )}
+
+            {/* Live Typing / Loading Indicator */}
+            {(isStreaming || sessionLoading) && !activeFixWidget && !streamError && (
+              <div className="flex items-center gap-2.5 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-3.5 py-2.5">
+                <span className="flex items-center gap-1" aria-hidden="true">
+                  <span className="h-1.5 w-1.5 rounded-full bg-gray-400 animate-pulse" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-gray-400 animate-pulse [animation-delay:150ms]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-gray-400 animate-pulse [animation-delay:300ms]" />
+                </span>
+                <span className="text-sm text-gray-500">
+                  {liveStatusMsg || (sessionLoading ? 'Loading vendor session...' : 'Processing verification pipeline...')}
+                </span>
+              </div>
+            )}
+            <div ref={chatBottomRef} />
           </div>
         </section>
 
