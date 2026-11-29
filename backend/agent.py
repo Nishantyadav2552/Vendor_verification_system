@@ -69,6 +69,7 @@ class OnboardingState(TypedDict, total=False):
 
 
 def _collect_failed_checks(state: OnboardingState) -> list[dict[str, Any]]:
+    """Aggregate all failed deterministic, registry, authenticity, and AI cross-check items from tool_results."""
     tr = state.get("tool_results") or {}
     failed: list[dict[str, Any]] = []
 
@@ -229,6 +230,7 @@ def _collect_failed_checks(state: OnboardingState) -> list[dict[str, Any]]:
 
 
 def _collect_info_flags(state: OnboardingState) -> list[dict[str, Any]]:
+    """Collect non-blocking informational flags (e.g. sandbox registry skips) for UI and audit logs."""
     tr = state.get("tool_results") or {}
     flags: list[dict[str, Any]] = []
     for tool_id, label in [
@@ -253,6 +255,7 @@ def _build_fix_widget(
     submitted_data: dict[str, Any],
     clarification_round: int,
 ) -> dict[str, Any]:
+    """Select the highest-priority interactive clarification widget (reupload, edit_fields, or explain_dba)."""
     # Priority: 1. Wrong document -> reupload, 2. Invalid format -> edit_fields,
     # 3. Expired doc -> reupload compliance_doc, 4. Soft variation -> explain_dba
     for item in failed_checks:
@@ -356,6 +359,7 @@ def _build_agent_reasoning(
     outcome: str,
     risk_level: str,
 ) -> str:
+    """Build a structured plain-text summary of verification outcomes, info notes, and flagged checks."""
     tr = state.get("tool_results") or {}
     lines = [
         f"Final Decision: {outcome} (Risk Level: {risk_level}) after {state.get('clarification_round', 0)} clarification round(s).",
@@ -402,6 +406,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
     """Build and compile the LangGraph StateGraph for vendor onboarding verification."""
 
     async def intake_node(state: OnboardingState) -> OnboardingState:
+        """Initialize an in-memory submit session or resume a clarification round and select affected tools."""
         mode = state.get("mode", "submit")
         vendor_id = state["vendor_id"]
         submitted_data = dict(state.get("submitted_data") or {})
@@ -992,6 +997,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         }
 
     def route_evaluation(state: OnboardingState) -> str:
+        """Determine the next LangGraph node: reject_hard_fraud, approve, clarify, or pending_review."""
         tr = state.get("tool_results") or {}
         failed = _collect_failed_checks(state)
         rnd = int(state.get("clarification_round") or 0)
@@ -1030,6 +1036,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         return "pending_review"
 
     async def clarification_node(state: OnboardingState) -> OnboardingState:
+        """Pause verification and emit a clarification_needed fix widget to the vendor."""
         session_id = state.get("session_id") or ""
         ticket_id = state.get("ticket_id")
         ticket_code = state.get("ticket_code")
@@ -1119,6 +1126,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         final_status: str,
         risk_level: str,
     ) -> OnboardingState:
+        """Draft vendor email, persist the official ticket + buffered logs, dispatch simulated email, and emit ticket_generated."""
         session_id = state.get("session_id") or ""
         ticket_id = state.get("ticket_id")
         submitted_data = state["submitted_data"]
@@ -1270,12 +1278,15 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         }
 
     async def approve_node(state: OnboardingState) -> OnboardingState:
+        """Finalize the ticket as APPROVED with LOW risk."""
         return await _finalize_ticket(state, "APPROVED", "LOW")
 
     async def reject_node(state: OnboardingState) -> OnboardingState:
+        """Finalize the ticket as REJECTED with HIGH risk."""
         return await _finalize_ticket(state, "REJECTED", "HIGH")
 
     async def pending_node(state: OnboardingState) -> OnboardingState:
+        """Finalize the ticket as PENDING for Human Reviewer inspection (LOW for DBA-only, else MEDIUM)."""
         failed = _collect_failed_checks(state)
         only_soft = bool(failed) and all(
             fc.get("severity") == "soft_variation" for fc in failed
@@ -1316,5 +1327,6 @@ async def run_verification_workflow(
     emit: EventSink,
     db: Optional[DatabaseClient] = None,
 ) -> OnboardingState:
+    """Entry point to compile and execute the LangGraph vendor onboarding verification workflow."""
     graph = build_verification_graph(db or db_client, emit)
     return await graph.ainvoke(initial_state)

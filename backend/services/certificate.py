@@ -14,6 +14,7 @@ from db import DatabaseClient, db_client
 
 
 def _fmt_timestamps(created_at: Optional[str]) -> tuple[str, str]:
+    """Return formatted current UTC and IST timestamp strings for the certificate header."""
     now_utc = datetime.now(timezone.utc)
     ist = timezone(timedelta(hours=5, minutes=30))
     now_ist = now_utc.astimezone(ist)
@@ -24,6 +25,7 @@ def _fmt_timestamps(created_at: Optional[str]) -> tuple[str, str]:
 
 
 def _compute_exec_duration_ms(ticket: dict[str, Any], audit_logs: list[dict[str, Any]]) -> str:
+    """Compute elapsed workflow execution time in milliseconds from the first to last audit log."""
     if len(audit_logs) >= 2:
         try:
             t0 = datetime.fromisoformat(str(audit_logs[0]["created_at"]).replace("Z", "+00:00"))
@@ -40,6 +42,7 @@ def _resolve_file_hash(
     doc_data: dict[str, Any],
     storage_path: Optional[str],
 ) -> str:
+    """Return a truncated SHA-256 digest from extracted metadata or by hashing the stored file."""
     if doc_data.get("file_hash"):
         h = str(doc_data["file_hash"])
         return f"{h[:12]}...{h[-8:]}" if len(h) > 24 else h

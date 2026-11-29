@@ -15,7 +15,10 @@ class ConfigurationError(RuntimeError):
 
 
 class DatabaseClient:
+    """Wrapper around Supabase Postgres tables and Storage bucket operations."""
+
     def __init__(self) -> None:
+        """Load Supabase URL, service-role key, and storage bucket name from environment."""
         self.url = os.getenv("SUPABASE_URL", "").strip()
         self.key = (
             os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
@@ -25,6 +28,7 @@ class DatabaseClient:
         self._client: Optional[Client] = None
 
     def is_configured(self) -> bool:
+        """Return True when real Supabase URL and service-role credentials are present."""
         return bool(
             self.url
             and self.key
@@ -33,6 +37,7 @@ class DatabaseClient:
         )
 
     def _get_client(self) -> Client:
+        """Lazily initialize and return the Supabase Python client, raising ConfigurationError if unset."""
         if not self.is_configured():
             raise ConfigurationError(
                 "Supabase credentials are not configured. Set SUPABASE_URL and "
@@ -43,6 +48,7 @@ class DatabaseClient:
         return self._client
 
     def _next_ticket_code(self) -> str:
+        """Generate a unique human-readable ticket code (e.g. VND-2026-0001)."""
         client = self._get_client()
         year = datetime.now(timezone.utc).year
         res = client.table("tickets").select("id", count="exact").execute()
@@ -61,6 +67,7 @@ class DatabaseClient:
         return candidate
 
     def get_finalized_ticket_for_vendor(self, vendor_id: str) -> Optional[dict[str, Any]]:
+        """Return the latest APPROVED or REJECTED ticket for a vendor, if one exists."""
         client = self._get_client()
         res = (
             client.table("tickets")
@@ -74,6 +81,7 @@ class DatabaseClient:
         return res.data[0] if res.data else None
 
     def get_latest_pending_ticket(self, vendor_id: str) -> Optional[dict[str, Any]]:
+        """Return the most recent PENDING ticket for a vendor to support resuming clarification."""
         client = self._get_client()
         res = (
             client.table("tickets")
@@ -87,6 +95,7 @@ class DatabaseClient:
         return res.data[0] if res.data else None
 
     def get_latest_ticket_for_vendor(self, vendor_id: str) -> Optional[dict[str, Any]]:
+        """Return the most recent ticket of any status for a vendor (enforces single-application rule)."""
         client = self._get_client()
         res = (
             client.table("tickets")
@@ -109,6 +118,7 @@ class DatabaseClient:
         vendor_email_draft: str = "",
         clarification_round: int = 0,
     ) -> dict[str, Any]:
+        """Insert a finalized or active verification ticket row and assign its ticket_code."""
         client = self._get_client()
         payload = {
             "ticket_code": self._next_ticket_code(),
@@ -125,11 +135,13 @@ class DatabaseClient:
         return res.data[0]
 
     def get_ticket(self, ticket_id: str) -> Optional[dict[str, Any]]:
+        """Fetch a single ticket record by its UUID."""
         client = self._get_client()
         res = client.table("tickets").select("*").eq("id", ticket_id).limit(1).execute()
         return res.data[0] if res.data else None
 
     def update_ticket(self, ticket_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+        """Update mutable columns on an existing ticket row and return the updated record."""
         client = self._get_client()
         res = (
             client.table("tickets")
@@ -140,6 +152,7 @@ class DatabaseClient:
         return res.data[0]
 
     def delete_ticket(self, ticket_id: str) -> bool:
+        """Delete a ticket by UUID and return True if a row was removed."""
         client = self._get_client()
         res = client.table("tickets").delete().eq("id", ticket_id).execute()
         return bool(res.data)
@@ -149,6 +162,7 @@ class DatabaseClient:
         status: Optional[str] = None,
         risk_level: Optional[str] = None,
     ) -> list[dict[str, Any]]:
+        """List tickets ordered newest-first with optional status and risk_level filters."""
         client = self._get_client()
         query = client.table("tickets").select("*").order("created_at", desc=True)
         if status and status != "ALL":
@@ -165,6 +179,7 @@ class DatabaseClient:
         message_type: str,
         content: dict[str, Any],
     ) -> dict[str, Any]:
+        """Persist a vendor or agent chat message for a ticket."""
         client = self._get_client()
         res = (
             client.table("chat_messages")
@@ -181,6 +196,7 @@ class DatabaseClient:
         return res.data[0]
 
     def get_chat_messages(self, ticket_id: str) -> list[dict[str, Any]]:
+        """Retrieve all chat messages for a ticket in chronological order."""
         client = self._get_client()
         res = (
             client.table("chat_messages")
@@ -199,6 +215,7 @@ class DatabaseClient:
         details: dict[str, Any],
         override_reason: Optional[str] = None,
     ) -> dict[str, Any]:
+        """Append an immutable audit trail entry (tool_call, status_change, override, or email_sent)."""
         client = self._get_client()
         res = (
             client.table("audit_logs")
@@ -216,6 +233,7 @@ class DatabaseClient:
         return res.data[0]
 
     def get_audit_logs(self, ticket_id: str) -> list[dict[str, Any]]:
+        """Retrieve all audit log entries for a ticket in chronological order."""
         client = self._get_client()
         res = (
             client.table("audit_logs")
@@ -232,6 +250,7 @@ class DatabaseClient:
         tax_id: str,
         bank_account: str,
     ) -> list[dict[str, Any]]:
+        """Screen entity_name, tax_id, and bank_account against the sanctions/blacklist table."""
         client = self._get_client()
         res = client.table("watchlist").select("*").execute()
         rows = res.data or []
@@ -259,6 +278,7 @@ class DatabaseClient:
         return hits
 
     def get_cached_parsed_doc(self, file_hash: str) -> Optional[dict[str, Any]]:
+        """Look up previously extracted document JSON by SHA-256 file hash to avoid re-calling Gemini."""
         try:
             client = self._get_client()
             res = (
@@ -279,6 +299,7 @@ class DatabaseClient:
         extracted_data: dict[str, Any],
         model_used: str,
     ) -> None:
+        """Upsert parsed document extraction JSON into parsed_documents_cache keyed by SHA-256 hash."""
         try:
             client = self._get_client()
             client.table("parsed_documents_cache").upsert(
@@ -293,6 +314,7 @@ class DatabaseClient:
             pass
 
     def get_mock_gst_record(self, tax_id: str) -> Optional[dict[str, Any]]:
+        """Look up a GSTIN record in the sandbox gst_registry_mock table."""
         try:
             client = self._get_client()
             clean_tax = (tax_id or "").strip().upper()
@@ -310,6 +332,7 @@ class DatabaseClient:
             return None
 
     def get_mock_bank_record(self, bank_code: str) -> Optional[dict[str, Any]]:
+        """Look up an IFSC/routing code record in the sandbox bank_registry_mock table."""
         try:
             client = self._get_client()
             clean_code = (bank_code or "").strip().upper()
@@ -336,6 +359,7 @@ class DatabaseClient:
         email_type: str,
         delivery_status: str = "SIMULATED_SENT",
     ) -> dict[str, Any]:
+        """Insert a simulated outgoing vendor email record into the sent_emails outbox table."""
         client = self._get_client()
         res = (
             client.table("sent_emails")
@@ -355,6 +379,7 @@ class DatabaseClient:
         return res.data[0]
 
     def list_sent_emails(self, ticket_id: Optional[str] = None) -> list[dict[str, Any]]:
+        """Return simulated outbox emails ordered newest-first, optionally filtered by ticket_id."""
         client = self._get_client()
         query = client.table("sent_emails").select("*").order("sent_at", desc=True)
         if ticket_id:
@@ -369,6 +394,7 @@ class DatabaseClient:
         exclude_ticket_id: Optional[str] = None,
         exclude_vendor_id: Optional[str] = None,
     ) -> list[dict[str, Any]]:
+        """Find non-rejected existing tickets sharing the same tax_id or bank_account."""
         client = self._get_client()
         res = (
             client.table("tickets")
@@ -418,6 +444,7 @@ class DatabaseClient:
         file_bytes: bytes,
         content_type: str,
     ) -> str:
+        """Upload raw document bytes to Supabase Storage and return the bucket-prefixed path."""
         client = self._get_client()
         safe_vendor = re.sub(r"[^A-Za-z0-9_.-]+", "_", vendor_id)
         safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", filename or f"{doc_slot}.pdf")
@@ -434,6 +461,7 @@ class DatabaseClient:
         return f"{self.bucket}/{storage_path}"
 
     def download_document(self, storage_path: str) -> tuple[bytes, str, str]:
+        """Download a stored document from Supabase Storage and return (bytes, mime_type, filename)."""
         client = self._get_client()
         clean_path = (storage_path or "").strip()
         prefix = f"{self.bucket}/"
@@ -462,14 +490,17 @@ IN_MEMORY_SESSIONS: dict[str, dict[str, Any]] = {}
 
 
 def save_onboarding_session(session_id: str, session_data: dict[str, Any]) -> None:
+    """Save or update an in-progress onboarding session in memory before ticket finalization."""
     IN_MEMORY_SESSIONS[session_id] = session_data
 
 
 def get_onboarding_session(session_id: str) -> Optional[dict[str, Any]]:
+    """Retrieve an in-memory onboarding session by its temporary session_id."""
     return IN_MEMORY_SESSIONS.get(session_id)
 
 
 def get_onboarding_session_by_vendor(vendor_id: str) -> Optional[dict[str, Any]]:
+    """Find the most recent in-memory onboarding session matching a vendor_id."""
     for sess in reversed(list(IN_MEMORY_SESSIONS.values())):
         if sess.get("vendor_id") == vendor_id:
             return sess
@@ -477,4 +508,5 @@ def get_onboarding_session_by_vendor(vendor_id: str) -> Optional[dict[str, Any]]
 
 
 def delete_onboarding_session(session_id: str) -> None:
+    """Remove an in-memory onboarding session once the official ticket has been persisted."""
     IN_MEMORY_SESSIONS.pop(session_id, None)

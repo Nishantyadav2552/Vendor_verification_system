@@ -33,6 +33,7 @@ _circuit_breaker_trips: dict[str, float] = {}
 
 
 def _is_circuit_open(model_name: str) -> bool:
+    """Return True if the 5-minute circuit breaker is currently open for model_name."""
     trip_time = _circuit_breaker_trips.get(model_name)
     if trip_time is None:
         return False
@@ -43,6 +44,7 @@ def _is_circuit_open(model_name: str) -> bool:
 
 
 def _trip_circuit_breaker(model_name: str) -> None:
+    """Open the in-memory circuit breaker for model_name for 5 minutes after 503/429 failure."""
     _circuit_breaker_trips[model_name] = time.monotonic() + CIRCUIT_BREAKER_DURATION_SECONDS
     msg = (
         f"[Gemini Circuit Breaker] Model '{model_name}' tripped! Routing all requests "
@@ -61,6 +63,7 @@ US_ROUTING_REGEX = re.compile(r"^\d{9}$")
 
 
 def _get_gemini_client() -> tuple[genai.Client, str]:
+    """Initialize a Google GenAI client and resolve the configured primary Gemini model name."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key or api_key.startswith("your_"):
         raise ConfigurationError(
@@ -86,6 +89,7 @@ def _is_daily_quota_exhausted(exc: Exception) -> bool:
 
 
 def _is_transient_gemini_error(exc: Exception) -> bool:
+    """Return True for retryable Gemini availability, rate-limit, or network timeout errors."""
     msg = str(exc).upper()
     transient_markers = (
         "503",
@@ -481,6 +485,7 @@ _INDIAN_IFSC_REGEX = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
 
 
 def compute_gstin_mod36_check_char(gstin_prefix14: str) -> str:
+    """Calculate the official 15th Mod-36 checksum character from the first 14 GSTIN characters."""
     total = 0
     for idx, ch in enumerate(gstin_prefix14[:14]):
         val = _GSTIN_CHARS.index(ch)
@@ -492,6 +497,7 @@ def compute_gstin_mod36_check_char(gstin_prefix14: str) -> str:
 
 
 def _detect_state_in_address(address_text: Optional[str]) -> Optional[tuple[str, str]]:
+    """Find an Indian state name inside a free-text address and return its (code, name) pair."""
     text = (address_text or "").lower()
     if not text:
         return None
@@ -697,6 +703,7 @@ def verify_gst_registry(
 
 
 def _names_align(submitted_name: Optional[str], registry_name: Optional[str]) -> bool:
+    """Return True if two entity/bank names match or share meaningful non-suffix tokens."""
     a = re.sub(r"[^a-z0-9 ]+", " ", (submitted_name or "").lower()).strip()
     b = re.sub(r"[^a-z0-9 ]+", " ", (registry_name or "").lower()).strip()
     if not a or not b:
@@ -891,6 +898,7 @@ _STAMP_GENERIC_WORDS = {
 
 
 def _stamp_tokens(text: str) -> set[str]:
+    """Extract normalized entity/bank tokens from stamp text, stripping generic seal words."""
     tokens = {
         tok
         for tok in re.findall(r"[a-z0-9]+", (text or "").lower())

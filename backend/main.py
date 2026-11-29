@@ -54,10 +54,12 @@ app.add_middleware(
 
 
 def _format_sse(event: str, data: dict[str, Any]) -> str:
+    """Serialize an event name and JSON payload into Server-Sent Events (SSE) wire format."""
     return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
 def _infer_mime(upload: UploadFile) -> str:
+    """Determine a canonical MIME type from the upload's Content-Type header or filename extension."""
     ct = (upload.content_type or "").lower().strip()
     if ct == "image/jpg":
         ct = "image/jpeg"
@@ -76,6 +78,7 @@ def _infer_mime(upload: UploadFile) -> str:
 
 
 async def _read_and_validate_file(upload: UploadFile, slot: str) -> dict[str, Any]:
+    """Read an uploaded document into memory and enforce MIME type, non-empty, and 15 MB limits."""
     mime = _infer_mime(upload)
     if mime not in ALLOWED_MIME_TYPES:
         raise HTTPException(
@@ -104,6 +107,7 @@ async def _read_and_validate_file(upload: UploadFile, slot: str) -> dict[str, An
 
 
 def _check_runtime_keys() -> None:
+    """Verify Supabase and Gemini API credentials are configured before starting a workflow."""
     if not db_client.is_configured():
         raise ConfigurationError(
             "Supabase credentials are missing. Configure SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in backend/.env."
@@ -116,12 +120,15 @@ def _check_runtime_keys() -> None:
 
 
 def _stream_langgraph_sse(initial_state: dict[str, Any]) -> StreamingResponse:
+    """Run the LangGraph verification pipeline in the background and stream progress over SSE."""
     queue: asyncio.Queue[Optional[tuple[str, dict[str, Any]]]] = asyncio.Queue()
 
     async def emit(event: str, data: dict[str, Any]) -> None:
+        """Push an SSE event onto the per-request async queue."""
         await queue.put((event, data))
 
     async def runner() -> None:
+        """Execute the LangGraph workflow and emit a terminal error event if it raises."""
         try:
             _check_runtime_keys()
             await run_verification_workflow(initial_state, emit=emit, db=db_client)
@@ -139,6 +146,7 @@ def _stream_langgraph_sse(initial_state: dict[str, Any]) -> StreamingResponse:
             await queue.put(None)
 
     async def event_generator():
+        """Yield formatted SSE events from the queue with 15s keepalive heartbeats."""
         task = asyncio.create_task(runner())
         try:
             while True:
@@ -169,6 +177,7 @@ def _stream_langgraph_sse(initial_state: dict[str, Any]) -> StreamingResponse:
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
+    """Return service liveness and whether Supabase/Gemini environment keys are configured."""
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     return {
         "status": "ok",
@@ -180,6 +189,7 @@ async def health() -> dict[str, Any]:
 
 @app.post("/api/vendor/session")
 async def create_or_resume_session(req: VendorSessionRequest) -> dict[str, Any]:
+    """Look up a vendor's finalized ticket or in-progress clarification session without creating DB rows."""
     vendor_id = req.vendor_id.strip()
     if not vendor_id:
         raise HTTPException(status_code=400, detail="vendor_id is required.")
@@ -262,6 +272,7 @@ async def submit_vendor_onboarding(
     bank_proof: UploadFile = File(...),
     compliance_doc: UploadFile = File(...),
 ):
+    """Validate uploaded onboarding files, prevent duplicate vendor re-runs, and stream verification via SSE."""
     clean_vendor_id = vendor_id.strip()
     if not clean_vendor_id or not legal_name.strip():
         raise HTTPException(status_code=400, detail="vendor_id and legal_name are required.")
@@ -320,6 +331,7 @@ async def clarify_vendor_onboarding(
     bank_proof: Optional[UploadFile] = File(None),
     compliance_doc: Optional[UploadFile] = File(None),
 ) -> StreamingResponse:
+    """Resume a pending clarification round with updated fields, re-uploaded files, or skip flag."""
     try:
         parsed_fields = json.loads(field_updates) if field_updates else {}
         if not isinstance(parsed_fields, dict):
@@ -354,6 +366,7 @@ async def list_tickets(
     status: Optional[str] = Query(None),
     risk_level: Optional[str] = Query(None),
 ) -> dict[str, Any]:
+    """List verification tickets for the Reviewer Dashboard with optional status and risk filters."""
     try:
         tickets = db_client.list_tickets(status=status, risk_level=risk_level)
         return {"tickets": tickets}
@@ -365,6 +378,7 @@ async def list_tickets(
 
 @app.get("/api/tickets/{ticket_id}")
 async def get_ticket_detail(ticket_id: str) -> dict[str, Any]:
+    """Fetch a single ticket along with its chat messages, audit logs, and dispatched outbox emails."""
     try:
         ticket = db_client.get_ticket(ticket_id)
         if not ticket:
@@ -388,6 +402,7 @@ async def get_ticket_detail(ticket_id: str) -> dict[str, Any]:
 
 @app.post("/api/tickets/{ticket_id}/override")
 async def override_ticket_status(ticket_id: str, req: OverrideRequest) -> dict[str, Any]:
+    """Apply a human reviewer APPROVED/REJECTED override with a mandatory audit reason."""
     reason = req.override_reason.strip()
     if len(reason) < 3:
         raise HTTPException(
@@ -445,6 +460,7 @@ async def override_ticket_status(ticket_id: str, req: OverrideRequest) -> dict[s
 
 @app.delete("/api/tickets/{ticket_id}")
 async def delete_ticket(ticket_id: str) -> dict[str, Any]:
+    """Permanently delete a ticket and its cascaded child records from Supabase."""
     try:
         deleted = db_client.delete_ticket(ticket_id)
         if not deleted:
@@ -460,6 +476,7 @@ async def delete_ticket(ticket_id: str) -> dict[str, Any]:
 
 @app.get("/api/tickets/{ticket_id}/documents/{doc_slot}")
 async def preview_ticket_document(ticket_id: str, doc_slot: str) -> Response:
+    """Stream an uploaded PDF or image from Supabase Storage inline for modal review."""
     if doc_slot not in {"tax_cert", "bank_proof", "compliance_doc"}:
         raise HTTPException(status_code=400, detail=f"Invalid document slot '{doc_slot}'.")
 
@@ -498,6 +515,7 @@ async def preview_ticket_document(ticket_id: str, doc_slot: str) -> Response:
 
 @app.get("/api/mock/gst/{tax_id}")
 async def mock_gst_registry_lookup(tax_id: str) -> JSONResponse:
+    """Internal mock GST registry adapter querying gst_registry_mock (200 if found, 404 otherwise)."""
     try:
         record = db_client.get_mock_gst_record(tax_id)
         if not record:
@@ -511,6 +529,7 @@ async def mock_gst_registry_lookup(tax_id: str) -> JSONResponse:
 
 @app.get("/api/mock/bank/{bank_code}")
 async def mock_bank_registry_lookup(bank_code: str) -> JSONResponse:
+    """Internal mock Bank/IFSC registry adapter querying bank_registry_mock (200 if found, 404 otherwise)."""
     try:
         record = db_client.get_mock_bank_record(bank_code)
         if not record:
@@ -524,6 +543,7 @@ async def mock_bank_registry_lookup(bank_code: str) -> JSONResponse:
 
 @app.get("/api/emails")
 async def list_emails(ticket_id: Optional[str] = Query(None)) -> dict[str, Any]:
+    """Return simulated outbox emails ordered newest-first, optionally filtered by ticket_id."""
     try:
         emails = db_client.list_sent_emails(ticket_id=ticket_id)
         return {"emails": emails}
@@ -538,6 +558,7 @@ async def resend_ticket_email(
     ticket_id: str,
     req: Optional[ResendEmailRequest] = None,
 ) -> dict[str, Any]:
+    """Allow a human reviewer to edit and re-dispatch a simulated vendor notification email."""
     try:
         ticket = db_client.get_ticket(ticket_id)
         if not ticket:
@@ -595,6 +616,7 @@ async def resend_ticket_email(
 
 @app.post("/api/tickets/{ticket_id}/ask")
 async def ask_ticket_question(ticket_id: str, req: AskTicketRequest) -> dict[str, Any]:
+    """Answer a vendor's read-only post-verification question using Gemini and persist the Q&A turn."""
     clean_question = req.question.strip()
     if not clean_question:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
@@ -635,6 +657,7 @@ async def ask_ticket_question(ticket_id: str, req: AskTicketRequest) -> dict[str
 
 @app.get("/api/tickets/{ticket_id}/audit-certificate")
 async def download_audit_certificate(ticket_id: str) -> StreamingResponse:
+    """Generate and stream a downloadable SOC 2 / ISO Audit Certificate PDF for a ticket."""
     try:
         pdf_buf, ticket_code = await asyncio.to_thread(
             generate_audit_certificate_pdf,
