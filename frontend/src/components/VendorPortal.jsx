@@ -18,6 +18,7 @@ import {
   Loader2,
   LogOut,
   Mail,
+  MessageSquare,
   Send,
   ShieldCheck,
   Terminal,
@@ -1420,28 +1421,30 @@ export default function VendorPortal() {
       {/* Split-Screen Grid */}
       <div className="flex-1 min-h-0 grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* LEFT PANEL: Operational Intake Thread */}
-        <section className="lg:col-span-7 flex h-full min-h-0 flex-col rounded-lg border border-[#D1D5DB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.06)] overflow-hidden">
-          <div className="shrink-0 flex items-center justify-between border-b border-[#E5E7EB] bg-white px-4 py-2.5">
-            <div className="flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-[#6B7280]" />
+        <section className="lg:col-span-7 flex h-full min-h-0 flex-col rounded-lg border border-[#CBD5E1] bg-white shadow-[0_2px_6px_rgba(15,23,42,0.06)] overflow-hidden">
+          <div className="shrink-0 flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-7 w-7 items-center justify-center rounded-md border border-[#CBD5E1] bg-white text-[#111827]">
+                <MessageSquare className="h-3.5 w-3.5" />
+              </div>
               <div>
                 <h2 className="text-sm font-semibold text-[#111827]">Onboarding Verification Thread</h2>
                 <p className="text-xs text-[#6B7280]">
                   {isStreaming
                     ? liveStatusMsg || 'Executing verification pipeline...'
-                    : 'Entity intake, document submission, and compliance resolution'}
+                    : 'Entity intake, document submission, and follow-up Q&A'}
                 </p>
               </div>
             </div>
             {isStreaming && (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-xs font-medium text-[#111827]">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 font-mono text-xs font-medium text-[#111827]">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 STREAMING
               </span>
             )}
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 bg-[#F8F9FA]/40">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 bg-[#F1F5F9]/60">
             {alreadyVerified && (
               <div className="flex items-center justify-between gap-2 rounded-md border border-[#E5E7EB] bg-white px-3.5 py-2.5 text-xs text-[#111827] shadow-xs">
                 <div className="flex items-center gap-2">
