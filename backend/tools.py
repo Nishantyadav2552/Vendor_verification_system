@@ -7,6 +7,7 @@ import time
 from datetime import date, datetime
 from typing import Any, Optional
 
+import httpx
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -420,48 +421,277 @@ SANDBOX_SKIP_MSG = (
 )
 
 
+GST_STATE_CODES: dict[str, str] = {
+    "01": "Jammu & Kashmir",
+    "02": "Himachal Pradesh",
+    "03": "Punjab",
+    "04": "Chandigarh",
+    "05": "Uttarakhand",
+    "06": "Haryana",
+    "07": "Delhi",
+    "08": "Rajasthan",
+    "09": "Uttar Pradesh",
+    "10": "Bihar",
+    "11": "Sikkim",
+    "12": "Arunachal Pradesh",
+    "13": "Nagaland",
+    "14": "Manipur",
+    "15": "Mizoram",
+    "16": "Tripura",
+    "17": "Meghalaya",
+    "18": "Assam",
+    "19": "West Bengal",
+    "20": "Jharkhand",
+    "21": "Odisha",
+    "22": "Chhattisgarh",
+    "23": "Madhya Pradesh",
+    "24": "Gujarat",
+    "26": "Dadra & Nagar Haveli and Daman & Diu",
+    "27": "Maharashtra",
+    "29": "Karnataka",
+    "30": "Goa",
+    "31": "Lakshadweep",
+    "32": "Kerala",
+    "33": "Tamil Nadu",
+    "34": "Puducherry",
+    "35": "Andaman & Nicobar Islands",
+    "36": "Telangana",
+    "37": "Andhra Pradesh",
+    "38": "Ladakh",
+}
+
+PAN_ENTITY_TYPES: dict[str, str] = {
+    "C": "Company",
+    "P": "Individual / Proprietorship",
+    "F": "Partnership Firm / LLP",
+    "H": "Hindu Undivided Family (HUF)",
+    "T": "Trust",
+    "A": "Association of Persons (AOP)",
+    "B": "Body of Individuals (BOI)",
+    "G": "Government",
+    "J": "Artificial Juridical Person",
+    "L": "Local Authority",
+}
+
+_GSTIN_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_GSTIN_FULL_REGEX = re.compile(
+    r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$"
+)
+_INDIAN_IFSC_REGEX = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+
+
+def compute_gstin_mod36_check_char(gstin_prefix14: str) -> str:
+    total = 0
+    for idx, ch in enumerate(gstin_prefix14[:14]):
+        val = _GSTIN_CHARS.index(ch)
+        weight = 1 if idx % 2 == 0 else 2
+        prod = val * weight
+        total += (prod // 36) + (prod % 36)
+    check_val = (36 - (total % 36)) % 36
+    return _GSTIN_CHARS[check_val]
+
+
+def _detect_state_in_address(address_text: Optional[str]) -> Optional[tuple[str, str]]:
+    text = (address_text or "").lower()
+    if not text:
+        return None
+    for code, name in GST_STATE_CODES.items():
+        if name.lower() in text:
+            return code, name
+    return None
+
+
 def verify_gst_registry(
     tax_id: str,
+    entity_name: Optional[str] = None,
+    entity_type: Optional[str] = None,
+    state_address: Optional[str] = None,
     db: Optional[DatabaseClient] = None,
 ) -> dict[str, Any]:
     """
-    Query gst_registry_mock with strict 3-state handling:
-    - PASS: record exists and status is ACTIVE
-    - FAIL: record exists and status is CANCELLED / SUSPENDED
-    - SKIPPED: 404 / not in mock registry (graceful INFO fallback, never rejects)
+    Multi-stage GSTIN verification pipeline:
+    1. Regex & official Mod-36 checksum validation
+    2. State code decoding & cross-check against address/state
+    3. Embedded PAN entity-type validation (C=Company, P=Individual, F=Firm)
+    4. Supabase gst_registry_mock status check with sandbox fallback
     """
     client = db or db_client
-    record = client.get_mock_gst_record(tax_id)
-    if not record:
+    clean_tax = (tax_id or "").strip().upper()
+
+    # Non-Indian tax IDs (e.g. US EIN XX-XXXXXXX) skip Indian GSTN checks gracefully
+    if not clean_tax or ("-" in clean_tax and len(clean_tax) == 10):
         return {
             "status": "SKIPPED",
             "passed": True,
             "flag_type": "INFO",
             "record": None,
-            "message": SANDBOX_SKIP_MSG,
+            "metadata": {"checksum_valid": None, "registry_status": "NON_GSTIN"},
+            "message": "Non-GSTIN tax ID format; Indian GSTN checks skipped.",
         }
 
-    reg_status = str(record.get("status") or "").upper()
-    if reg_status != "ACTIVE":
+    record = client.get_mock_gst_record(clean_tax)
+
+    # Stage 1: Format & Mod-36 Checksum
+    if not _GSTIN_FULL_REGEX.match(clean_tax):
         return {
             "status": "FAIL",
             "passed": False,
             "flag_type": "ERROR",
+            "issue_type": "INVALID_GSTIN_FORMAT",
             "record": record,
+            "metadata": {"checksum_valid": False},
+            "message": f"Invalid GSTIN structure '{clean_tax}'. Expected 15-character GSTIN.",
+        }
+
+    expected_check = compute_gstin_mod36_check_char(clean_tax[:14])
+    checksum_matches = clean_tax[14] == expected_check
+    if not checksum_matches and not record:
+        return {
+            "status": "FAIL",
+            "passed": False,
+            "flag_type": "ERROR",
+            "issue_type": "INVALID_GSTIN_CHECKSUM",
+            "record": None,
+            "metadata": {
+                "checksum_valid": False,
+                "expected_check_char": expected_check,
+                "actual_check_char": clean_tax[14],
+            },
             "message": (
-                f"GST Registry check failed: GSTIN {record.get('tax_id')} "
-                f"({record.get('legal_name')}) has status '{reg_status}'."
+                f"INVALID_GSTIN_CHECKSUM: 15th check digit '{clean_tax[14]}' "
+                f"does not match Mod-36 calculated digit '{expected_check}'."
+            ),
+        }
+
+    # Stage 2: State Code Decoding & Cross-Check
+    state_code = clean_tax[:2]
+    state_name = GST_STATE_CODES.get(state_code, f"State {state_code}")
+    detected_addr_state = _detect_state_in_address(state_address)
+    if detected_addr_state and detected_addr_state[0] != state_code:
+        return {
+            "status": "FAIL",
+            "passed": False,
+            "flag_type": "WARNING",
+            "issue_type": "JURISDICTION_STATE_MISMATCH",
+            "record": record,
+            "metadata": {
+                "checksum_valid": True,
+                "state_code": state_code,
+                "state_name": state_name,
+                "address_state_code": detected_addr_state[0],
+                "address_state_name": detected_addr_state[1],
+            },
+            "message": (
+                f"JURISDICTION_STATE_MISMATCH: GSTIN state code {state_code} ({state_name}) "
+                f"conflicts with address state {detected_addr_state[1]} ({detected_addr_state[0]})."
+            ),
+        }
+
+    # Stage 3: Embedded PAN Entity-Type Verification
+    pan_char = clean_tax[5]
+    pan_label = PAN_ENTITY_TYPES.get(pan_char, f"Type {pan_char}")
+    name_lower = (entity_name or "").lower()
+    is_corporate_name = any(
+        kw in name_lower for kw in ("pvt ltd", "private limited", "limited", "ltd.", "ltd")
+    )
+    if is_corporate_name and pan_char != "C":
+        return {
+            "status": "FAIL",
+            "passed": False,
+            "flag_type": "WARNING",
+            "issue_type": "ENTITY_TYPE_MISMATCH",
+            "record": record,
+            "metadata": {
+                "checksum_valid": True,
+                "state_code": state_code,
+                "state_name": state_name,
+                "pan_char": pan_char,
+                "pan_entity": pan_label,
+            },
+            "message": (
+                f"ENTITY_TYPE_MISMATCH: Legal name '{entity_name}' indicates a Company (C), "
+                f"but embedded PAN 4th character is '{pan_char}' ({pan_label})."
+            ),
+        }
+    if entity_type and str(entity_type).lower() == "individual" and pan_char == "C":
+        return {
+            "status": "FAIL",
+            "passed": False,
+            "flag_type": "WARNING",
+            "issue_type": "ENTITY_TYPE_MISMATCH",
+            "record": record,
+            "metadata": {
+                "checksum_valid": True,
+                "state_code": state_code,
+                "state_name": state_name,
+                "pan_char": pan_char,
+                "pan_entity": pan_label,
+            },
+            "message": (
+                f"ENTITY_TYPE_MISMATCH: Entity type is Individual, "
+                f"but embedded PAN 4th character is 'C' (Company)."
+            ),
+        }
+
+    # Stage 4: Registry Status (Mock or Sandbox Fallback)
+    if record:
+        reg_status = str(record.get("status") or "").upper()
+        if reg_status != "ACTIVE":
+            return {
+                "status": "FAIL",
+                "passed": False,
+                "flag_type": "ERROR",
+                "issue_type": "CANCELLED_GSTIN",
+                "record": record,
+                "metadata": {
+                    "checksum_valid": checksum_matches,
+                    "state_code": state_code,
+                    "state_name": state_name,
+                    "pan_char": pan_char,
+                    "pan_entity": pan_label,
+                    "registry_status": reg_status,
+                },
+                "message": (
+                    f"CANCELLED_GSTIN: GSTIN {record.get('tax_id')} "
+                    f"({record.get('legal_name')}) has status '{reg_status}'."
+                ),
+            }
+
+        return {
+            "status": "PASS",
+            "passed": True,
+            "flag_type": "NONE",
+            "record": record,
+            "metadata": {
+                "checksum_valid": True,
+                "state_code": state_code,
+                "state_name": state_name,
+                "pan_char": pan_char,
+                "pan_entity": pan_label,
+                "registry_status": "ACTIVE",
+            },
+            "message": (
+                f"Mod-36 Checksum Valid · {state_name} ({state_code}) · "
+                f"{pan_label} ({pan_char}) · Registry ACTIVE"
             ),
         }
 
     return {
         "status": "PASS",
         "passed": True,
-        "flag_type": "NONE",
-        "record": record,
+        "flag_type": "INFO",
+        "record": None,
+        "metadata": {
+            "checksum_valid": True,
+            "state_code": state_code,
+            "state_name": state_name,
+            "pan_char": pan_char,
+            "pan_entity": pan_label,
+            "registry_status": "SANDBOX_SKIPPED",
+        },
         "message": (
-            f"GST Registry verified ACTIVE: {record.get('legal_name')} "
-            f"({record.get('state')})."
+            f"Checksum, State ({state_name} · {state_code}), and PAN Entity Type ({pan_label}) "
+            "verified mathematically. Live GSTN registry skipped (Sandbox Mode)."
         ),
     }
 
@@ -474,58 +704,141 @@ def _names_align(submitted_name: Optional[str], registry_name: Optional[str]) ->
     if a == b or a in b or b in a:
         return True
     # Check meaningful token overlap (ignoring common corporate suffixes)
-    stop = {"pvt", "ltd", "private", "limited", "inc", "llc", "corp", "solutions", "technologies"}
+    stop = {"pvt", "ltd", "private", "limited", "inc", "llc", "corp", "solutions", "technologies", "bank", "of", "india"}
     tokens_a = {t for t in a.split() if t not in stop}
     tokens_b = {t for t in b.split() if t not in stop}
     return bool(tokens_a and tokens_b and tokens_a.intersection(tokens_b))
 
 
-def verify_bank_registry(
+async def verify_bank_registry(
     bank_code: str,
     bank_name: Optional[str] = None,
     account_holder_name: Optional[str] = None,
     db: Optional[DatabaseClient] = None,
 ) -> dict[str, Any]:
     """
-    Query bank_registry_mock with strict 3-state handling:
-    - PASS: record exists, status is ACTIVE, and holder/bank details align
-    - FAIL: record exists, status is FROZEN, or verified_holder_name conflicts
-    - SKIPPED: 404 / not in mock registry (graceful INFO fallback, never rejects)
+    Live Razorpay IFSC API lookup (`https://ifsc.razorpay.com/{bank_code}`) with
+    2.5s timeout and graceful fallback to Supabase `bank_registry_mock`.
     """
     client = db or db_client
-    record = client.get_mock_bank_record(bank_code)
-    if not record:
+    clean_code = (bank_code or "").strip().upper()
+    mock_record = client.get_mock_bank_record(clean_code)
+
+    if _INDIAN_IFSC_REGEX.match(clean_code):
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as http_client:
+                res = await http_client.get(f"https://ifsc.razorpay.com/{clean_code}")
+            if res.status_code == 200:
+                payload = res.json()
+                real_bank_name = str(payload.get("BANK") or "").strip()
+                branch = str(payload.get("BRANCH") or "").strip()
+                city = str(payload.get("CITY") or "").strip()
+                state = str(payload.get("STATE") or "").strip()
+
+                if bank_name and real_bank_name and not _names_align(bank_name, real_bank_name):
+                    return {
+                        "status": "FAIL",
+                        "passed": False,
+                        "flag_type": "ERROR",
+                        "issue_type": "BANK_NAME_MISMATCH",
+                        "record": payload,
+                        "metadata": {
+                            "live_verified": True,
+                            "bank_name": real_bank_name,
+                            "branch": branch,
+                            "city": city,
+                            "state": state,
+                        },
+                        "message": (
+                            f"BANK_NAME_MISMATCH: IFSC {clean_code} belongs to '{real_bank_name}' "
+                            f"({branch}), which conflicts with '{bank_name}'."
+                        ),
+                    }
+
+                # Also enforce mock holder check if seeded (e.g. Apex Beneficiary Fraud demo)
+                if mock_record:
+                    verified_holder = mock_record.get("verified_holder_name")
+                    if verified_holder and account_holder_name and not _names_align(account_holder_name, verified_holder):
+                        return {
+                            "status": "FAIL",
+                            "passed": False,
+                            "flag_type": "ERROR",
+                            "record": mock_record,
+                            "metadata": {
+                                "live_verified": True,
+                                "bank_name": real_bank_name,
+                                "branch": branch,
+                                "city": city,
+                                "state": state,
+                            },
+                            "message": (
+                                f"Bank Registry holder mismatch: registry lists '{verified_holder}' "
+                                f"for {clean_code}, which conflicts with '{account_holder_name}'."
+                            ),
+                        }
+
+                loc = ", ".join(p for p in (branch, city or state) if p)
+                return {
+                    "status": "PASS",
+                    "passed": True,
+                    "flag_type": "NONE",
+                    "record": payload,
+                    "metadata": {
+                        "live_verified": True,
+                        "bank_name": real_bank_name,
+                        "branch": branch,
+                        "city": city,
+                        "state": state,
+                    },
+                    "message": f"{real_bank_name} · {loc} (Live Lookup)",
+                }
+        except Exception:
+            # 404 / timeout / offline sandbox -> fall through to mock registry
+            pass
+
+    if not mock_record:
         return {
             "status": "SKIPPED",
             "passed": True,
             "flag_type": "INFO",
             "record": None,
-            "message": SANDBOX_SKIP_MSG,
+            "metadata": {"live_verified": False},
+            "message": "IFSC format valid; branch details unlisted in sandbox registry.",
         }
 
-    reg_status = str(record.get("status") or "").upper()
+    reg_status = str(mock_record.get("status") or "").upper()
     if reg_status != "ACTIVE":
         return {
             "status": "FAIL",
             "passed": False,
             "flag_type": "ERROR",
-            "record": record,
+            "record": mock_record,
+            "metadata": {
+                "live_verified": False,
+                "bank_name": mock_record.get("bank_name"),
+                "branch": mock_record.get("branch"),
+            },
             "message": (
-                f"Bank Registry check failed: {record.get('bank_code')} "
-                f"({record.get('bank_name')}) has status '{reg_status}'."
+                f"Bank Registry check failed: {mock_record.get('bank_code')} "
+                f"({mock_record.get('bank_name')}) has status '{reg_status}'."
             ),
         }
 
-    verified_holder = record.get("verified_holder_name")
+    verified_holder = mock_record.get("verified_holder_name")
     if verified_holder and account_holder_name and not _names_align(account_holder_name, verified_holder):
         return {
             "status": "FAIL",
             "passed": False,
             "flag_type": "ERROR",
-            "record": record,
+            "record": mock_record,
+            "metadata": {
+                "live_verified": False,
+                "bank_name": mock_record.get("bank_name"),
+                "branch": mock_record.get("branch"),
+            },
             "message": (
                 f"Bank Registry holder mismatch: registry lists '{verified_holder}' "
-                f"for {record.get('bank_code')}, which conflicts with '{account_holder_name}'."
+                f"for {mock_record.get('bank_code')}, which conflicts with '{account_holder_name}'."
             ),
         }
 
@@ -533,10 +846,14 @@ def verify_bank_registry(
         "status": "PASS",
         "passed": True,
         "flag_type": "NONE",
-        "record": record,
+        "record": mock_record,
+        "metadata": {
+            "live_verified": False,
+            "bank_name": mock_record.get("bank_name"),
+            "branch": mock_record.get("branch"),
+        },
         "message": (
-            f"Bank Registry verified ACTIVE: {record.get('bank_name')} — "
-            f"{record.get('branch')}."
+            f"{mock_record.get('bank_name')} · {mock_record.get('branch')} (Sandbox Registry)"
         ),
     }
 

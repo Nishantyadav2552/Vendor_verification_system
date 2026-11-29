@@ -602,6 +602,94 @@ export default function ReviewerDashboard() {
                   </div>
                 </div>
               )}
+
+              {/* Government & Banking Diagnostics */}
+              {(t.extracted_data?._tool_results?.verify_gst_registry ||
+                t.extracted_data?._tool_results?.verify_bank_registry) && (
+                <div className="rounded-md border border-[#E5E7EB] bg-white overflow-hidden">
+                  <div className="border-b border-[#E5E7EB] bg-[#F8F9FA] px-3 py-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                      Government &amp; Banking Diagnostics
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 text-xs">
+                    {(() => {
+                      const gst = t.extracted_data?._tool_results?.verify_gst_registry
+                      const gstMeta = gst?.metadata || {}
+                      const bank = t.extracted_data?._tool_results?.verify_bank_registry
+                      const bankMeta = bank?.metadata || {}
+                      return (
+                        <>
+                          <div>
+                            <span className="block text-[10px] uppercase tracking-wider text-[#6B7280]">
+                              GSTIN Mod-36 Checksum
+                            </span>
+                            {gstMeta.checksum_valid === true ? (
+                              <span className="mt-0.5 inline-block rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-xs font-medium text-emerald-700">
+                                Valid
+                              </span>
+                            ) : gstMeta.checksum_valid === false ? (
+                              <span className="mt-0.5 inline-block rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-mono text-xs font-medium text-rose-700">
+                                Invalid
+                              </span>
+                            ) : (
+                              <span className="mt-0.5 inline-block font-mono text-xs text-[#6B7280]">
+                                N/A
+                              </span>
+                            )}
+                          </div>
+
+                          <div>
+                            <span className="block text-[10px] uppercase tracking-wider text-[#6B7280]">
+                              Decoded Jurisdiction
+                            </span>
+                            <span className="mt-0.5 block font-mono text-xs font-medium text-[#111827]">
+                              {gstMeta.state_name && gstMeta.state_code
+                                ? `${gstMeta.state_name} (${gstMeta.state_code})`
+                                : '—'}
+                            </span>
+                          </div>
+
+                          <div>
+                            <span className="block text-[10px] uppercase tracking-wider text-[#6B7280]">
+                              PAN Entity Category
+                            </span>
+                            <span className="mt-0.5 block font-mono text-xs font-medium text-[#111827]">
+                              {gstMeta.pan_entity && gstMeta.pan_char
+                                ? `${gstMeta.pan_entity} (${gstMeta.pan_char})`
+                                : '—'}
+                            </span>
+                          </div>
+
+                          <div>
+                            <span className="block text-[10px] uppercase tracking-wider text-[#6B7280]">
+                              Resolved Bank &amp; Branch
+                            </span>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-[#111827]">
+                                {bankMeta.bank_name
+                                  ? `${bankMeta.bank_name}${bankMeta.branch ? ` · ${bankMeta.branch}` : ''}`
+                                  : bank?.message || '—'}
+                              </span>
+                              {bank && (
+                                <span
+                                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                                    bankMeta.live_verified
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                      : 'border-slate-200 bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {bankMeta.live_verified ? 'Live Lookup' : 'Sandbox'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </>
+                      )
+                    })()}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

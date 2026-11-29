@@ -18,6 +18,7 @@ from tools import (  # noqa: E402
     call_gemini_with_retry,
     check_document_expiry,
     check_duplicates_watchlist,
+    compute_gstin_mod36_check_char,
     parse_and_classify_doc,
     validate_jurisdiction_format,
     verify_bank_registry,
@@ -510,41 +511,114 @@ def test_document_parsing_cache():
         assert calls["count"] == 1
 
 
-def test_mock_registry_3_state_tools():
+async def test_mock_registry_3_state_tools():
     fake_db = FakeDB()
 
-    # State A: Found & ACTIVE
+    # 1. GSTIN: Valid Mod-36 + State + PAN (Sandbox fallback)
+    g_math = verify_gst_registry(
+        "29AABCN4821K1ZA",
+        entity_name="NovaGrid Systems Pvt Ltd",
+        state_address="Bengaluru, Karnataka",
+        db=fake_db,
+    )
+    assert g_math["status"] == "PASS"
+    assert g_math["passed"] is True
+    assert g_math["metadata"]["checksum_valid"] is True
+    assert g_math["metadata"]["state_code"] == "29"
+    assert g_math["metadata"]["state_name"] == "Karnataka"
+    assert g_math["metadata"]["pan_char"] == "C"
+
+    # 2. GSTIN: Invalid Mod-36 checksum -> FAIL (INVALID_GSTIN_CHECKSUM)
+    g_bad_ck = verify_gst_registry("29AABCN4821K1Z8", db=fake_db)
+    assert g_bad_ck["status"] == "FAIL"
+    assert g_bad_ck["issue_type"] == "INVALID_GSTIN_CHECKSUM"
+
+    # 3. GSTIN: State mismatch -> FAIL (JURISDICTION_STATE_MISMATCH)
+    g_state_bad = verify_gst_registry(
+        "29AABCN4821K1ZA",
+        entity_name="NovaGrid Systems Pvt Ltd",
+        state_address="Mumbai, Maharashtra",
+        db=fake_db,
+    )
+    assert g_state_bad["status"] == "FAIL"
+    assert g_state_bad["issue_type"] == "JURISDICTION_STATE_MISMATCH"
+
+    # 4. GSTIN: PAN entity type mismatch -> FAIL (ENTITY_TYPE_MISMATCH)
+    pan_p_gstin = "29AABPN4821K1Z" + compute_gstin_mod36_check_char("29AABPN4821K1Z")
+    g_pan_bad = verify_gst_registry(
+        pan_p_gstin,
+        entity_name="Acme Systems Private Limited",
+        db=fake_db,
+    )
+    assert g_pan_bad["status"] == "FAIL"
+    assert g_pan_bad["issue_type"] == "ENTITY_TYPE_MISMATCH"
+
+    # 5. GSTIN: Pre-seeded ACTIVE & CANCELLED
     g_pass = verify_gst_registry("29AABCN4821K1Z9", db=fake_db)
     assert g_pass["status"] == "PASS"
     assert g_pass["passed"] is True
 
-    b_pass = verify_bank_registry(
-        "HDFC0001234", account_holder_name="NovaGrid Systems Pvt Ltd", db=fake_db
-    )
-    assert b_pass["status"] == "PASS"
-    assert b_pass["passed"] is True
-
-    # State B: Found & CANCELLED / Holder Mismatch
     g_fail = verify_gst_registry("27AAACC0000C1Z1", db=fake_db)
     assert g_fail["status"] == "FAIL"
-    assert g_fail["passed"] is False
+    assert g_fail["issue_type"] == "CANCELLED_GSTIN"
 
-    b_fail = verify_bank_registry(
-        "SBIN0004512", account_holder_name="Apex Tech Solutions Pvt Ltd", db=fake_db
-    )
-    assert b_fail["status"] == "FAIL"
-    assert b_fail["passed"] is False
+    # 6. Bank IFSC: Live Razorpay 200 OK (matching vs conflicting bank_name)
+    class FakeRazorpayResp:
+        def __init__(self, status_code, payload=None):
+            self.status_code = status_code
+            self._payload = payload or {}
 
-    # State C: Not Found (404 / sandbox data unavailable -> SKIPPED, INFO, never rejects)
-    g_skip = verify_gst_registry("99UNKNOWN00001Z9", db=fake_db)
-    assert g_skip["status"] == "SKIPPED"
-    assert g_skip["flag_type"] == "INFO"
-    assert g_skip["passed"] is True
+        def json(self):
+            return self._payload
 
-    b_skip = verify_bank_registry("UNKN0009999", account_holder_name="Custom Vendor", db=fake_db)
-    assert b_skip["status"] == "SKIPPED"
-    assert b_skip["flag_type"] == "INFO"
-    assert b_skip["passed"] is True
+    async def fake_get_200(self, url, **kwargs):
+        return FakeRazorpayResp(
+            200,
+            {
+                "BANK": "HDFC Bank",
+                "BRANCH": "Bellandur",
+                "CITY": "Bengaluru",
+                "STATE": "Karnataka",
+            },
+        )
+
+    with patch.object(httpx.AsyncClient, "get", new=fake_get_200):
+        b_live_ok = await verify_bank_registry(
+            "HDFC0001234",
+            bank_name="HDFC Bank Ltd",
+            account_holder_name="NovaGrid Systems Pvt Ltd",
+            db=fake_db,
+        )
+        assert b_live_ok["status"] == "PASS"
+        assert b_live_ok["metadata"]["live_verified"] is True
+        assert b_live_ok["metadata"]["branch"] == "Bellandur"
+
+        b_live_mismatch = await verify_bank_registry(
+            "HDFC0001234",
+            bank_name="ICICI Bank",
+            account_holder_name="NovaGrid Systems Pvt Ltd",
+            db=fake_db,
+        )
+        assert b_live_mismatch["status"] == "FAIL"
+        assert b_live_mismatch["issue_type"] == "BANK_NAME_MISMATCH"
+
+    # 7. Bank IFSC: 404 / timeout fallback -> mock registry & unlisted SKIPPED
+    async def fake_get_404(self, url, **kwargs):
+        return FakeRazorpayResp(404)
+
+    with patch.object(httpx.AsyncClient, "get", new=fake_get_404):
+        b_fail = await verify_bank_registry(
+            "SBIN0004512", account_holder_name="Apex Tech Solutions Pvt Ltd", db=fake_db
+        )
+        assert b_fail["status"] == "FAIL"
+        assert b_fail["passed"] is False
+
+        b_skip = await verify_bank_registry(
+            "UNKN0009999", account_holder_name="Custom Vendor", db=fake_db
+        )
+        assert b_skip["status"] == "SKIPPED"
+        assert b_skip["flag_type"] == "INFO"
+        assert b_skip["passed"] is True
 
 
 def test_verify_stamp_signature_3_states():
@@ -807,7 +881,7 @@ async def test_langgraph_all_scenarios():
                 "files": {},
                 "clarification_payload": {
                     "field_updates": {
-                        "tax_id": "33AAACV9102D1Z7",
+                        "tax_id": "33AAACV9102D1ZT",
                         "bank_code": "ICIC0000842",
                     },
                     "explanation": "",
@@ -862,7 +936,7 @@ async def test_langgraph_all_scenarios():
                 "submitted_data": {
                     "legal_name": "Kinetix Freight Services Pvt Ltd",
                     "country": "India",
-                    "tax_id": "07AAACK6391P1Z3",
+                    "tax_id": "07AAACK6391P1ZX",
                     "bank_account": "604918273645",
                     "bank_code": "UTIB0000391",
                 },
@@ -1054,7 +1128,7 @@ async def test_langgraph_all_scenarios():
                 "submitted_data": {
                     "legal_name": "Custom Sandbox Vendor Pvt Ltd",
                     "country": "India",
-                    "tax_id": "29AABCC9999K1Z5",
+                    "tax_id": "29AABCN4821K1ZA",
                     "bank_account": "50200099999999",
                     "bank_code": "UTIB0009999",
                 },
@@ -1068,7 +1142,7 @@ async def test_langgraph_all_scenarios():
         custom_ticket = fake_db.get_ticket(res_custom["ticket_id"])
         info_flags = (custom_ticket.get("extracted_data") or {}).get("_info_flags") or []
         assert len(info_flags) == 2
-        assert any("sandbox mock registry" in f["message"].lower() for f in info_flags)
+        assert any("sandbox" in f["message"].lower() for f in info_flags)
         assert any(
             ev == "tool_result" and data.get("status") == "skipped"
             for ev, data in events_custom
@@ -1362,6 +1436,7 @@ async def test_fastapi_endpoints_with_asgi():
 
 
 async def run_all_async():
+    await test_mock_registry_3_state_tools()
     await test_langgraph_all_scenarios()
     await test_fastapi_endpoints_with_asgi()
 
@@ -1374,7 +1449,6 @@ if __name__ == "__main__":
     test_check_duplicates_watchlist()
     test_gemini_retry_on_503()
     test_document_parsing_cache()
-    test_mock_registry_3_state_tools()
     test_verify_stamp_signature_3_states()
     asyncio.run(run_all_async())
     print("ALL BACKEND TESTS PASSED")

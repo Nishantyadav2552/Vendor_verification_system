@@ -111,10 +111,33 @@ function getStepDetailPairs(stepId, state) {
       if (info.signatory_name) pairs.push([`${label} Signatory`, info.signatory_name])
       if (info.authenticity_notes) pairs.push([`${label} Notes`, info.authenticity_notes])
     }
-  } else if (stepId === 'verify_gst_registry' || stepId === 'verify_bank_registry') {
-    if (d.status) pairs.push(['Registry State', d.status])
+  } else if (stepId === 'verify_gst_registry') {
+    const meta = d.metadata || {}
+    if (meta.checksum_valid != null) {
+      pairs.push(['Mod-36 Checksum', meta.checksum_valid ? 'Valid' : 'Invalid'])
+    }
+    if (meta.state_name && meta.state_code) {
+      pairs.push(['Decoded State', `${meta.state_name} (${meta.state_code})`])
+    }
+    if (meta.pan_entity && meta.pan_char) {
+      pairs.push(['PAN Entity', `${meta.pan_entity} (${meta.pan_char})`])
+    }
+    if (meta.registry_status) pairs.push(['Registry', meta.registry_status])
     if (d.record?.legal_name) pairs.push(['Registered Name', d.record.legal_name])
-    if (d.record?.bank_name) pairs.push(['Bank', `${d.record.bank_name} (${d.record.branch || ''})`])
+  } else if (stepId === 'verify_bank_registry') {
+    const meta = d.metadata || {}
+    if (meta.live_verified != null) {
+      pairs.push(['Source', meta.live_verified ? 'Live Razorpay IFSC' : 'Sandbox Registry'])
+    }
+    if (meta.bank_name || d.record?.bank_name) {
+      pairs.push(['Bank', meta.bank_name || d.record?.bank_name])
+    }
+    if (meta.branch || d.record?.branch) {
+      pairs.push(['Branch', meta.branch || d.record?.branch])
+    }
+    if (meta.city || meta.state) {
+      pairs.push(['Location', [meta.city, meta.state].filter(Boolean).join(', ')])
+    }
     if (d.record?.verified_holder_name) pairs.push(['Holder', d.record.verified_holder_name])
   } else if (stepId === 'check_duplicates_watchlist') {
     pairs.push(['Watchlist Hit', d.watchlist_hit ? 'Yes' : 'No'])

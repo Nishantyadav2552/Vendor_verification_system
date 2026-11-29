@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import json
 from typing import Any, Awaitable, Callable, Optional, TypedDict
 from uuid import uuid4
@@ -163,14 +164,32 @@ def _collect_failed_checks(state: OnboardingState) -> list[dict[str, Any]]:
 
     gst_reg = tr.get("verify_gst_registry")
     if gst_reg and gst_reg.get("status") == "FAIL":
-        failed.append(
-            {
-                "check": "verify_gst_registry",
-                "title": "GST Registry Status Conflict",
-                "severity": "hard_fraud",
-                "detail": gst_reg.get("message", "GST registry check failed."),
-            }
-        )
+        gst_issue = gst_reg.get("issue_type")
+        if gst_issue == "INVALID_GSTIN_FORMAT":
+            # Handled by validate_jurisdiction_format as a fixable format typo
+            pass
+        elif gst_issue in ("JURISDICTION_STATE_MISMATCH", "ENTITY_TYPE_MISMATCH"):
+            failed.append(
+                {
+                    "check": "verify_gst_registry",
+                    "title": (
+                        "GST Jurisdiction State Mismatch"
+                        if gst_issue == "JURISDICTION_STATE_MISMATCH"
+                        else "PAN Entity Type Mismatch"
+                    ),
+                    "severity": "medium_review",
+                    "detail": gst_reg.get("message", "GSTIN validation requires human review."),
+                }
+            )
+        else:
+            failed.append(
+                {
+                    "check": "verify_gst_registry",
+                    "title": "GST Registry / Checksum Conflict",
+                    "severity": "hard_fraud",
+                    "detail": gst_reg.get("message", "GST registry check failed."),
+                }
+            )
 
     bank_reg = tr.get("verify_bank_registry")
     if bank_reg and bank_reg.get("status") == "FAIL":
@@ -217,7 +236,7 @@ def _collect_info_flags(state: OnboardingState) -> list[dict[str, Any]]:
         ("verify_bank_registry", "Bank / IFSC Registry Lookup"),
     ]:
         res = tr.get(tool_id)
-        if res and res.get("status") == "SKIPPED":
+        if res and (res.get("status") == "SKIPPED" or res.get("flag_type") == "INFO"):
             flags.append(
                 {
                     "tool": tool_id,
@@ -705,12 +724,16 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
 
         async def _run_and_emit(
             tool_id: str,
-            fn: Callable[[], dict[str, Any]],
+            fn: Callable[[], Any],
             status_fn: Callable[[dict[str, Any]], tuple[str, str]],
         ):
             label = TOOL_LABELS[tool_id]
             await emit("tool_start", {"tool": tool_id, "label": label, "round": rnd})
-            result = await asyncio.to_thread(fn)
+            if inspect.iscoroutinefunction(fn):
+                result = await fn()
+            else:
+                raw = await asyncio.to_thread(fn)
+                result = await raw if inspect.isawaitable(raw) else raw
             tool_results[tool_id] = result
             ui_status, summary = status_fn(result)
             cache_hit = bool(result.get("cache_hit", False))
@@ -855,13 +878,20 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 lambda r: ("pass" if r.get("passed") else "flag", r.get("message", "")),
             )
 
-        # 6a: Mock GST Registry Lookup (3-state: PASS | FAIL | SKIPPED)
+        # 6a: Multi-stage GSTN Verification (Mod-36 + State + PAN + Mock/Sandbox)
         if "verify_gst_registry" in affected:
             tax_doc = extracted_data.get("tax_cert") or {}
             effective_tax = submitted_data.get("tax_id") or tax_doc.get("tax_id") or ""
+            effective_entity = submitted_data.get("legal_name") or tax_doc.get("entity_name") or ""
+            effective_addr = submitted_data.get("state") or tax_doc.get("notes") or ""
             await _run_and_emit(
                 "verify_gst_registry",
-                lambda et=effective_tax: verify_gst_registry(et, db=db),
+                lambda et=effective_tax, en=effective_entity, sa=effective_addr: verify_gst_registry(
+                    et,
+                    entity_name=en,
+                    state_address=sa,
+                    db=db,
+                ),
                 lambda r: (
                     "pass"
                     if r.get("status") == "PASS"
@@ -870,7 +900,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 ),
             )
 
-        # 6b: Mock Bank / IFSC Registry Lookup (3-state: PASS | FAIL | SKIPPED)
+        # 6b: Live Razorpay IFSC Lookup + Mock Fallback
         if "verify_bank_registry" in affected:
             bank_doc = extracted_data.get("bank_proof") or {}
             effective_bank_code = submitted_data.get("bank_code") or bank_doc.get("bank_code") or ""
@@ -985,7 +1015,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         if skip_requested:
             return "pending_review"
 
-        if any(fc.get("severity") == "stamp_mismatch" for fc in failed):
+        if any(fc.get("severity") in ("stamp_mismatch", "medium_review") for fc in failed):
             return "pending_review"
 
         # If ONLY soft variation (DBA ambiguity) remains and vendor already had a clarification round,
