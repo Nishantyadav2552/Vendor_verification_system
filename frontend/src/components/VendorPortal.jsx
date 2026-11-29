@@ -151,11 +151,11 @@ function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, 
           <div className="min-w-0">
             <p className="text-xs font-medium text-[#111827] truncate">{title}</p>
             {file ? (
-              <p className="font-mono text-[11px] text-emerald-700 truncate">
+              <p className="font-mono text-xs text-emerald-700 truncate">
                 {file.name} ({(file.size / 1024).toFixed(1)} KB)
               </p>
             ) : (
-              <p className="text-[11px] text-[#6B7280] truncate">{subtitle}</p>
+              <p className="text-xs text-[#6B7280] truncate">{subtitle}</p>
             )}
           </div>
         </div>
@@ -168,7 +168,7 @@ function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, 
                   e.stopPropagation()
                   onPreview(slotKey, file)
                 }}
-                className="inline-flex items-center gap-1 rounded border border-[#D1D5DB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827] hover:bg-gray-50"
+                className="inline-flex items-center gap-1 rounded border border-[#D1D5DB] bg-white px-2 py-0.5 text-xs font-medium text-[#111827] hover:bg-gray-50"
                 title="Review uploaded file"
               >
                 <Eye className="h-3 w-3 text-[#6B7280]" />
@@ -190,12 +190,12 @@ function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, 
             )}
           </div>
         ) : (
-          <span className="ml-2 shrink-0 rounded-md border border-[#D1D5DB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827]">
+          <span className="ml-2 shrink-0 rounded-md border border-[#D1D5DB] bg-white px-2 py-0.5 text-xs font-medium text-[#111827]">
             Browse
           </span>
         )}
       </div>
-      {localError && <p className="text-[11px] font-medium text-rose-600">{localError}</p>}
+      {localError && <p className="text-xs font-medium text-rose-600">{localError}</p>}
     </div>
   )
 }
@@ -746,7 +746,7 @@ export default function VendorPortal() {
           <div className="lg:col-span-5 flex h-full flex-col justify-between rounded-lg border border-[#D1D5DB] bg-white p-6 shadow-[0_1px_2px_rgba(17,24,39,0.06)] overflow-y-auto">
             <div className="space-y-5">
               <div className="border-b border-[#E5E7EB] pb-4">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
                   Vendor Onboarding
                 </p>
                 <h1 className="mt-1 text-lg font-semibold text-[#111827]">
@@ -772,7 +772,7 @@ export default function VendorPortal() {
                 </div>
 
                 <div>
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#6B7280] mb-2">
+                  <p className="text-xs font-medium uppercase tracking-wider text-[#6B7280] mb-2">
                     Sample Vendor IDs
                   </p>
                   <div className="flex flex-wrap gap-1.5">
@@ -821,20 +821,20 @@ export default function VendorPortal() {
 
               {/* 3-Step Workflow Summary */}
               <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3.5 space-y-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
                   Verification Pipeline
                 </p>
                 <div className="space-y-1.5 text-xs text-[#111827]">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-semibold text-[#6B7280]">01</span>
+                    <span className="font-mono text-xs font-semibold text-[#6B7280]">01</span>
                     <span>Submit entity legal name, tax ID, and payout banking details</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-semibold text-[#6B7280]">02</span>
+                    <span className="font-mono text-xs font-semibold text-[#6B7280]">02</span>
                     <span>Upload Tax Certificate, Bank Proof &amp; Compliance Cert</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] font-semibold text-[#6B7280]">03</span>
+                    <span className="font-mono text-xs font-semibold text-[#6B7280]">03</span>
                     <span>Automated format, expiry, watchlist &amp; cross-doc checks</span>
                   </div>
                 </div>
@@ -845,15 +845,15 @@ export default function VendorPortal() {
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5">
                   <p className="text-lg font-semibold tabular-nums text-[#111827]">7</p>
-                  <p className="text-[11px] text-[#6B7280]">Pipeline Checks</p>
+                  <p className="text-xs text-[#6B7280]">Pipeline Checks</p>
                 </div>
                 <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5">
                   <p className="text-lg font-semibold tabular-nums text-[#111827]">IN / US</p>
-                  <p className="text-[11px] text-[#6B7280]">Jurisdictions</p>
+                  <p className="text-xs text-[#6B7280]">Jurisdictions</p>
                 </div>
                 <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5">
                   <p className="text-lg font-semibold tabular-nums text-[#111827]">SSE</p>
-                  <p className="text-[11px] text-[#6B7280]">Live Telemetry</p>
+                  <p className="text-xs text-[#6B7280]">Live Telemetry</p>
                 </div>
               </div>
             </div>
@@ -869,7 +869,7 @@ export default function VendorPortal() {
                     Compliance Verification Architecture
                   </h2>
                 </div>
-                <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[11px] text-[#6B7280]">
+                <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-xs text-[#6B7280]">
                   Deterministic + LangGraph
                 </span>
               </div>
@@ -880,7 +880,7 @@ export default function VendorPortal() {
                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
                     Deterministic Rules
                   </div>
-                  <p className="mt-1 text-[11px] text-[#6B7280] leading-relaxed">
+                  <p className="mt-1 text-xs text-[#6B7280] leading-relaxed">
                     India GSTIN/IFSC &amp; US EIN/ABA regex, expiry validation, and sanctions screening.
                   </p>
                 </div>
@@ -889,7 +889,7 @@ export default function VendorPortal() {
                     <FileText className="h-3.5 w-3.5 text-[#111827]" />
                     Document Extraction
                   </div>
-                  <p className="mt-1 text-[11px] text-[#6B7280] leading-relaxed">
+                  <p className="mt-1 text-xs text-[#6B7280] leading-relaxed">
                     Batch multimodal PDF/image parsing and cross-document conflict classification.
                   </p>
                 </div>
@@ -898,7 +898,7 @@ export default function VendorPortal() {
                     <Terminal className="h-3.5 w-3.5 text-amber-700" />
                     Clarification Loop
                   </div>
-                  <p className="mt-1 text-[11px] text-[#6B7280] leading-relaxed">
+                  <p className="mt-1 text-xs text-[#6B7280] leading-relaxed">
                     Auto-clears valid entities, blocks hard fraud, and routes fixable gaps inline.
                   </p>
                 </div>
@@ -910,7 +910,7 @@ export default function VendorPortal() {
                 <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
                   1-Click Test Scenarios
                 </p>
-                <span className="font-mono text-[11px] text-[#6B7280]">/mock_docs/</span>
+                <span className="font-mono text-xs text-[#6B7280]">/mock_docs/</span>
               </div>
               <div className="flex flex-1 flex-col divide-y divide-[#E5E7EB] rounded-md border border-[#E5E7EB] overflow-hidden">
                 {DEMO_SCENARIOS.map((sc) => {
@@ -930,14 +930,14 @@ export default function VendorPortal() {
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-[11px] text-[#6B7280]">{sc.vendorId}</span>
+                          <span className="font-mono text-xs text-[#6B7280]">{sc.vendorId}</span>
                           <p className="text-xs font-semibold text-[#111827] truncate">{sc.label}</p>
                         </div>
-                        <p className="text-[11px] text-[#6B7280] truncate mt-0.5">{sc.expectedOutcome}</p>
+                        <p className="text-xs text-[#6B7280] truncate mt-0.5">{sc.expectedOutcome}</p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span
-                          className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${
+                          className={`rounded-md border px-2 py-0.5 text-xs font-medium ${
                             toneMap[sc.badgeTone] || toneMap.indigo
                           }`}
                         >
@@ -1019,7 +1019,7 @@ export default function VendorPortal() {
           <div className="mt-2 flex items-center gap-2 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-1.5 text-xs text-[#111827]">
             <Info className="h-3.5 w-3.5 shrink-0 text-[#6B7280]" />
             <span className="font-medium truncate">{selectedScenario.expectedOutcome}</span>
-            <span className="hidden xl:inline font-mono text-[11px] text-[#6B7280] truncate">
+            <span className="hidden xl:inline font-mono text-xs text-[#6B7280] truncate">
               — {selectedScenario.mockFilesHint}
             </span>
           </div>
@@ -1035,7 +1035,7 @@ export default function VendorPortal() {
               <Terminal className="h-4 w-4 text-[#6B7280]" />
               <div>
                 <h2 className="text-sm font-semibold text-[#111827]">Onboarding Verification Thread</h2>
-                <p className="text-[11px] text-[#6B7280]">
+                <p className="text-xs text-[#6B7280]">
                   {isStreaming
                     ? liveStatusMsg || 'Executing verification pipeline...'
                     : 'Entity intake, document submission, and compliance resolution'}
@@ -1043,7 +1043,7 @@ export default function VendorPortal() {
               </div>
             </div>
             {isStreaming && (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[11px] font-medium text-[#111827]">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-xs font-medium text-[#111827]">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 STREAMING
               </span>
@@ -1059,7 +1059,7 @@ export default function VendorPortal() {
                     Verification already completed for this Vendor ID.
                   </span>
                 </div>
-                <span className="font-mono text-[10px] uppercase tracking-wider text-[#6B7280]">
+                <span className="font-mono text-xs uppercase tracking-wider text-[#6B7280]">
                   READ-ONLY
                 </span>
               </div>
@@ -1078,7 +1078,7 @@ export default function VendorPortal() {
                     }`}
                   >
                     <div className="mb-1 flex items-center justify-between">
-                      <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                      <span className="font-mono text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
                         {isVendor ? activeVendorId : 'SYSTEM / COMPLIANCE'}
                       </span>
                     </div>
@@ -1099,7 +1099,7 @@ export default function VendorPortal() {
                       <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
                         Submitted Payload
                       </span>
-                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700">
+                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-xs font-medium text-emerald-700">
                         RECEIVED
                       </span>
                     </div>
@@ -1131,7 +1131,7 @@ export default function VendorPortal() {
                           key={slot}
                           type="button"
                           onClick={() => openDocumentPreview(slot, null, fname)}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[11px] text-[#111827] hover:border-[#111827] hover:bg-gray-100"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-[#F8FAFC] px-2 py-0.5 font-mono text-xs text-[#111827] hover:border-[#111827] hover:bg-gray-100"
                           title={`Review ${fname}`}
                         >
                           <FileText className="h-3 w-3 text-[#6B7280]" />
@@ -1165,7 +1165,7 @@ export default function VendorPortal() {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E7EB] pb-2.5">
                       <div>
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
                           Verification Ticket
                         </p>
                         <p className="font-mono text-sm font-semibold text-[#111827]">
@@ -1182,7 +1182,7 @@ export default function VendorPortal() {
 
                     {Array.isArray(tc.failed_checks) && tc.failed_checks.length > 0 && (
                       <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5 space-y-1">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
                           Flagged Checks
                         </p>
                         {tc.failed_checks.map((fc, idx) => (
@@ -1197,13 +1197,13 @@ export default function VendorPortal() {
                     {tc.vendor_email_draft && (
                       <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3">
                         <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                          <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
                             Vendor Action Notice
                           </span>
                           <button
                             type="button"
                             onClick={() => copyEmailNotice(tc.vendor_email_draft)}
-                            className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827] hover:bg-gray-50"
+                            className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 text-xs font-medium text-[#111827] hover:bg-gray-50"
                           >
                             {copiedTicketId ? (
                               <>
@@ -1238,12 +1238,12 @@ export default function VendorPortal() {
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-[#111827]">
                       1. Entity, Tax &amp; Banking Details
                     </h3>
-                    <span className="font-mono text-[10px] text-[#6B7280]">form_card</span>
+                    <span className="font-mono text-xs text-[#6B7280]">form_card</span>
                   </div>
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <div>
-                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
+                      <label className="block text-xs font-medium text-[#111827] mb-1">
                         Legal Business Name *
                       </label>
                       <input
@@ -1257,7 +1257,7 @@ export default function VendorPortal() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
+                      <label className="block text-xs font-medium text-[#111827] mb-1">
                         Country / Jurisdiction *
                       </label>
                       <select
@@ -1271,7 +1271,7 @@ export default function VendorPortal() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
+                      <label className="block text-xs font-medium text-[#111827] mb-1">
                         {formData.country === 'India' ? 'GSTIN (15 chars) *' : 'US EIN (XX-XXXXXXX) *'}
                       </label>
                       <input
@@ -1285,7 +1285,7 @@ export default function VendorPortal() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
+                      <label className="block text-xs font-medium text-[#111827] mb-1">
                         Bank Account Number *
                       </label>
                       <input
@@ -1299,7 +1299,7 @@ export default function VendorPortal() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
+                      <label className="block text-xs font-medium text-[#111827] mb-1">
                         {formData.country === 'India' ? 'IFSC Code (11 chars) *' : 'ABA Routing # (9 digits) *'}
                       </label>
                       <input
@@ -1313,7 +1313,7 @@ export default function VendorPortal() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-medium text-[#111827] mb-1">
+                      <label className="block text-xs font-medium text-[#111827] mb-1">
                         Finance Contact Email
                       </label>
                       <input
@@ -1332,7 +1332,7 @@ export default function VendorPortal() {
                     <h3 className="text-xs font-semibold uppercase tracking-wider text-[#111827]">
                       2. Supporting Documents (PDF / Image)
                     </h3>
-                    <span className="font-mono text-[10px] text-[#6B7280]">upload_card</span>
+                    <span className="font-mono text-xs text-[#6B7280]">upload_card</span>
                   </div>
 
                   <FileDropSlot
@@ -1386,7 +1386,7 @@ export default function VendorPortal() {
                     <AlertTriangle className="h-4 w-4 text-amber-600" />
                     <h4 className="text-xs font-semibold text-[#111827]">{activeFixWidget.title}</h4>
                   </div>
-                  <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-700">
+                  <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono text-xs font-medium text-amber-700">
                     ROUND {activeFixWidget.round}/2
                   </span>
                 </div>
@@ -1409,7 +1409,7 @@ export default function VendorPortal() {
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {(activeFixWidget.fields || []).map((field) => (
                       <div key={field.name}>
-                        <label className="block text-[11px] font-medium text-[#111827] mb-1">
+                        <label className="block text-xs font-medium text-[#111827] mb-1">
                           {field.label}
                         </label>
                         <input
@@ -1428,7 +1428,7 @@ export default function VendorPortal() {
 
                 {activeFixWidget.widget_type === 'explain_dba' && (
                   <div>
-                    <label className="block text-[11px] font-medium text-[#111827] mb-1">
+                    <label className="block text-xs font-medium text-[#111827] mb-1">
                       Trade Name / DBA Explanation
                     </label>
                     <textarea
@@ -1495,17 +1495,17 @@ export default function VendorPortal() {
             <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2.5 mb-3">
               <div>
                 <h2 className="text-sm font-semibold text-[#111827]">Verification Execution Log</h2>
-                <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
+                <p className="font-mono text-xs text-[#6B7280] tabular-nums">
                   {completedStepsCount}/{INITIAL_STEPS.length} checks completed
                 </p>
               </div>
               <div className="flex items-center gap-1.5">
                 {ticket?.clarification_round > 0 && (
-                  <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[10px] text-[#111827]">
+                  <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-xs text-[#111827]">
                     ROUND {ticket.clarification_round}
                   </span>
                 )}
-                <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-[#111827]">
+                <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-xs font-medium tabular-nums text-[#111827]">
                   {Math.round((completedStepsCount / INITIAL_STEPS.length) * 100)}%
                 </span>
               </div>
@@ -1526,7 +1526,7 @@ export default function VendorPortal() {
                     </span>
                   )
                   let statusBadge = (
-                    <span className="font-mono text-[10px] text-[#6B7280]">PENDING</span>
+                    <span className="font-mono text-xs text-[#6B7280]">PENDING</span>
                   )
 
                   if (st === 'checking') {
@@ -1536,7 +1536,7 @@ export default function VendorPortal() {
                       </span>
                     )
                     statusBadge = (
-                      <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#111827]">
+                      <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-1.5 py-0.5 font-mono text-xs font-medium text-[#111827]">
                         RUNNING
                       </span>
                     )
@@ -1547,7 +1547,7 @@ export default function VendorPortal() {
                       </span>
                     )
                     statusBadge = (
-                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-700">
+                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-xs font-medium text-emerald-700">
                         PASS
                       </span>
                     )
@@ -1558,7 +1558,7 @@ export default function VendorPortal() {
                       </span>
                     )
                     statusBadge = (
-                      <span className="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-700">
+                      <span className="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-xs font-medium text-amber-700">
                         SOFT FLAG
                       </span>
                     )
@@ -1569,7 +1569,7 @@ export default function VendorPortal() {
                       </span>
                     )
                     statusBadge = (
-                      <span className="rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-rose-700">
+                      <span className="rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-mono text-xs font-medium text-rose-700">
                         FLAGGED
                       </span>
                     )
@@ -1583,23 +1583,23 @@ export default function VendorPortal() {
                           <span className="font-mono text-xs font-medium text-[#111827] truncate">
                             {step.label}
                           </span>
-                          <span className="hidden sm:inline font-mono text-[10px] text-[#6B7280]">
+                          <span className="hidden sm:inline font-mono text-xs text-[#6B7280]">
                             [{step.group}]
                           </span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           {state.cacheHit && (
-                            <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-1.5 py-0.5 font-mono text-[10px] text-[#6B7280]">
+                            <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-1.5 py-0.5 font-mono text-xs text-[#6B7280]">
                               CACHED
                             </span>
                           )}
                           {durationStr && (
-                            <span className="font-mono text-[10px] tabular-nums text-[#6B7280]">
+                            <span className="font-mono text-xs tabular-nums text-[#6B7280]">
                               {durationStr}
                             </span>
                           )}
                           {state.timestamp && !durationStr && (
-                            <span className="font-mono text-[10px] tabular-nums text-[#6B7280]">
+                            <span className="font-mono text-xs tabular-nums text-[#6B7280]">
                               {state.timestamp}
                             </span>
                           )}
@@ -1607,7 +1607,7 @@ export default function VendorPortal() {
                         </div>
                       </div>
                       {state.summary && st !== 'pending' && (
-                        <p className="mt-0.5 text-[11px] text-[#6B7280] leading-snug line-clamp-2">
+                        <p className="mt-0.5 text-xs text-[#6B7280] leading-snug line-clamp-2">
                           {state.summary}
                         </p>
                       )}
@@ -1629,7 +1629,7 @@ export default function VendorPortal() {
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[#111827]">
                   Extracted Document Fields
                 </h3>
-                <p className="text-[11px] text-[#6B7280]">Structured multimodal output</p>
+                <p className="text-xs text-[#6B7280]">Structured multimodal output</p>
               </div>
               {extractedExpanded ? (
                 <ChevronDown className="h-4 w-4 text-[#6B7280]" />
@@ -1667,11 +1667,11 @@ export default function VendorPortal() {
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-mono font-medium text-[#111827]">{title}</span>
-                          <span className="font-mono text-[10px] text-[#6B7280]">
+                          <span className="font-mono text-xs text-[#6B7280]">
                             {attached ? attached.name : 'awaiting_file'}
                           </span>
                         </div>
-                        <p className="mt-0.5 font-mono text-[10px] text-[#6B7280]">{expect}</p>
+                        <p className="mt-0.5 font-mono text-xs text-[#6B7280]">{expect}</p>
                       </div>
                     )
                   }
@@ -1681,7 +1681,7 @@ export default function VendorPortal() {
                       className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5 text-xs space-y-1"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-mono font-semibold text-[#111827] text-[11px]">
+                        <span className="font-mono font-semibold text-[#111827] text-xs">
                           {title}
                         </span>
                         <div className="flex items-center gap-1.5">
@@ -1689,7 +1689,7 @@ export default function VendorPortal() {
                             <button
                               type="button"
                               onClick={() => openDocumentPreview(slot)}
-                              className="inline-flex items-center gap-1 rounded border border-[#D1D5DB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#111827] hover:bg-gray-50"
+                              className="inline-flex items-center gap-1 rounded border border-[#D1D5DB] bg-white px-1.5 py-0.5 text-xs font-medium text-[#111827] hover:bg-gray-50"
                               title={`Review ${title}`}
                             >
                               <Eye className="h-2.5 w-2.5 text-[#6B7280]" />
@@ -1697,7 +1697,7 @@ export default function VendorPortal() {
                             </button>
                           )}
                           <span
-                            className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                            className={`rounded-md border px-1.5 py-0.5 font-mono text-xs font-medium ${
                               doc.matches_expected_type
                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                                 : 'border-rose-200 bg-rose-50 text-rose-700'
@@ -1707,7 +1707,7 @@ export default function VendorPortal() {
                           </span>
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-0.5 text-[11px] text-[#6B7280]">
+                      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-0.5 text-xs text-[#6B7280]">
                         {doc.entity_name && (
                           <div className="col-span-2 truncate">
                             <span>Entity:</span>{' '}

@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    font-size: 17.5px;
+  }
+
   body {
     background-color: #F1F3F5;
     color: #111827;

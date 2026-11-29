@@ -335,7 +335,7 @@ export default function ReviewerDashboard() {
         {/* Clickable Uploaded Documents Strip */}
         {docSlots.length > 0 && (
           <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-[#D1D5DB] bg-[#F8FAFC] px-4 py-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
               Documents:
             </span>
             {docSlots.map((slot) => {
@@ -357,7 +357,7 @@ export default function ReviewerDashboard() {
                   title={`Review ${filename}`}
                 >
                   <FileText className="h-3 w-3 text-[#6B7280]" />
-                  <span className="font-mono text-[11px]">{slot}</span>
+                  <span className="font-mono text-xs">{slot}</span>
                   <Eye className="h-3 w-3 text-[#6B7280]" />
                 </button>
               )
@@ -418,20 +418,20 @@ export default function ReviewerDashboard() {
                     return (
                       <tr key={row.label} className={cellTint}>
                         <td className="px-3 py-2 font-medium text-[#111827]">{row.label}</td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-[#6B7280] break-all">
+                        <td className="px-3 py-2 font-mono text-xs text-[#6B7280] break-all">
                           {row.submitted}
                         </td>
-                        <td className="px-3 py-2 font-mono text-[11px] text-[#111827] break-all">
+                        <td className="px-3 py-2 font-mono text-xs text-[#111827] break-all">
                           {row.extracted}
                         </td>
                         <td className="px-3 py-2">
                           <span
-                            className={`inline-block rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium ${badgeCls}`}
+                            className={`inline-block rounded-md border px-1.5 py-0.5 font-mono text-xs font-medium ${badgeCls}`}
                           >
                             {row.classification}
                           </span>
                           {!compact && row.reason && (
-                            <p className="mt-1 text-[11px] text-[#6B7280]">{row.reason}</p>
+                            <p className="mt-1 text-xs text-[#6B7280]">{row.reason}</p>
                           )}
                         </td>
                       </tr>
@@ -446,7 +446,7 @@ export default function ReviewerDashboard() {
             <div className="space-y-3">
               {t.agent_reasoning && (
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1.5">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280] mb-1.5">
                     Evaluation Summary
                   </p>
                   <pre className="whitespace-pre-wrap rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3 font-sans text-xs text-[#111827] leading-relaxed">
@@ -456,7 +456,7 @@ export default function ReviewerDashboard() {
               )}
 
               <div>
-                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mb-1.5">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#6B7280] mb-1.5">
                   <History className="h-3.5 w-3.5" />
                   Audit Log ({detailData.audit_logs?.length || 0})
                 </p>
@@ -469,19 +469,19 @@ export default function ReviewerDashboard() {
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] font-semibold text-[#111827]">
+                        <span className="font-mono text-xs font-semibold text-[#111827]">
                           {log.actor}.{log.action}
                           {log.details?.tool ? `(${log.details.tool})` : ''}
                         </span>
-                        <span className="font-mono text-[10px] tabular-nums text-[#6B7280]">
+                        <span className="font-mono text-xs tabular-nums text-[#6B7280]">
                           {formatDate(log.created_at)}
                         </span>
                       </div>
                       {log.details?.summary && (
-                        <p className="mt-1 text-[11px] text-[#6B7280]">{log.details.summary}</p>
+                        <p className="mt-1 text-xs text-[#6B7280]">{log.details.summary}</p>
                       )}
                       {log.override_reason && (
-                        <p className="mt-1 text-[11px] font-medium text-[#111827]">
+                        <p className="mt-1 text-xs font-medium text-[#111827]">
                           Override ({log.details?.previous_status} → {log.details?.new_status}):{' '}
                           &ldquo;{log.override_reason}&rdquo;
                         </p>
@@ -537,7 +537,7 @@ export default function ReviewerDashboard() {
               <UserCheck className="h-3.5 w-3.5 text-[#6B7280]" />
               Human Override
             </span>
-            <span className="text-[11px] text-[#6B7280]">Written to audit_logs</span>
+            <span className="text-xs text-[#6B7280]">Written to audit_logs</span>
           </div>
 
           <textarea
@@ -548,7 +548,7 @@ export default function ReviewerDashboard() {
             className="w-full rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-3 py-1.5 text-xs text-[#111827] focus:border-[#111827] focus:bg-white focus:outline-none"
           />
 
-          {overrideError && <p className="text-[11px] font-medium text-rose-600">{overrideError}</p>}
+          {overrideError && <p className="text-xs font-medium text-rose-600">{overrideError}</p>}
 
           <div className="flex gap-2">
             <button
@@ -737,7 +737,7 @@ export default function ReviewerDashboard() {
                               type="button"
                               disabled={deleteBusy}
                               onClick={() => handleDeleteTicket(t.id)}
-                              className="rounded border border-rose-300 bg-rose-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+                              className="rounded border border-rose-300 bg-rose-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
                             >
                               {deleteBusy ? '...' : 'Confirm'}
                             </button>
@@ -745,7 +745,7 @@ export default function ReviewerDashboard() {
                               type="button"
                               disabled={deleteBusy}
                               onClick={() => setConfirmDeleteId(null)}
-                              className="rounded border border-[#D1D5DB] bg-white px-1.5 py-0.5 text-[11px] font-medium text-[#6B7280] hover:bg-gray-50"
+                              className="rounded border border-[#D1D5DB] bg-white px-1.5 py-0.5 text-xs font-medium text-[#6B7280] hover:bg-gray-50"
                             >
                               Cancel
                             </button>
@@ -784,7 +784,7 @@ export default function ReviewerDashboard() {
                   </>
                 )}
               </div>
-              <p className="text-[11px] text-[#6B7280] truncate">
+              <p className="text-xs text-[#6B7280] truncate">
                 {detailData?.ticket ? (
                   <>
                     <span className="font-mono">{detailData.ticket.vendor_id}</span> •{' '}
@@ -803,7 +803,7 @@ export default function ReviewerDashboard() {
                       type="button"
                       disabled={deleteBusy}
                       onClick={() => handleDeleteTicket(detailData.ticket.id)}
-                      className="rounded-md border border-rose-300 bg-rose-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+                      className="rounded-md border border-rose-300 bg-rose-600 px-2 py-1 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
                     >
                       {deleteBusy ? 'Deleting...' : 'Confirm Delete'}
                     </button>
@@ -811,7 +811,7 @@ export default function ReviewerDashboard() {
                       type="button"
                       disabled={deleteBusy}
                       onClick={() => setConfirmDeleteId(null)}
-                      className="rounded-md border border-[#D1D5DB] bg-white px-2 py-1 text-[11px] font-medium text-[#6B7280] hover:bg-gray-50"
+                      className="rounded-md border border-[#D1D5DB] bg-white px-2 py-1 text-xs font-medium text-[#6B7280] hover:bg-gray-50"
                     >
                       Cancel
                     </button>

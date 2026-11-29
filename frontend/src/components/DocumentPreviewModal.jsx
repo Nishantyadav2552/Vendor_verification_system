@@ -34,17 +34,17 @@ export default function DocumentPreviewModal({ doc, onClose }) {
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h3 className="font-mono text-xs font-semibold text-[#111827] truncate">
+                <h3 className="font-mono text-sm font-semibold text-[#111827] truncate">
                   {doc.filename || 'Uploaded Document'}
                 </h3>
                 {doc.slot && (
-                  <span className="rounded-md border border-[#D1D5DB] bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#6B7280]">
+                  <span className="rounded-md border border-[#D1D5DB] bg-white px-1.5 py-0.5 font-mono text-xs font-medium text-[#6B7280]">
                     {doc.slot}
                   </span>
                 )}
               </div>
               {doc.subtitle && (
-                <p className="text-[11px] text-[#6B7280] truncate">{doc.subtitle}</p>
+                <p className="text-xs text-[#6B7280] truncate">{doc.subtitle}</p>
               )}
             </div>
           </div>

@@ -44,9 +44,9 @@ export function StatusBadge({ status }) {
   const Icon = cfg.icon
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium tracking-tight ${cfg.bg}`}
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium tracking-tight ${cfg.bg}`}
     >
-      <Icon className="h-3 w-3" />
+      <Icon className="h-3.5 w-3.5" />
       {cfg.label}
     </span>
   )
@@ -56,7 +56,7 @@ export function RiskBadge({ riskLevel }) {
   const cfg = RISK_STYLES[riskLevel] || RISK_STYLES.LOW
   return (
     <span
-      className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium ${cfg.bg}`}
+      className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs font-medium ${cfg.bg}`}
     >
       {cfg.label}
     </span>
