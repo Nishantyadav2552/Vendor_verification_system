@@ -28,3 +28,18 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #9CA3AF;
 }
+
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-pop-in {
+  animation: popIn 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

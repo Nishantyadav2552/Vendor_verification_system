@@ -599,22 +599,38 @@ def verify_stamp_signature(
     missing_slots: list[str] = []
     missing_msgs: list[str] = []
     mismatch_msgs: list[str] = []
+    documents_info: dict[str, dict[str, Any]] = {}
+    detected_stamps: list[str] = []
     evaluated_count = 0
 
-    for slot in ("bank_proof", "compliance_doc"):
+    for slot in ("tax_cert", "bank_proof", "compliance_doc"):
         doc = extracted_data.get(slot)
-        if not isinstance(doc, dict):
-            continue
-        if doc.get("matches_expected_type") is False:
+        if not isinstance(doc, dict) or doc.get("matches_expected_type") is False:
             continue
         va = doc.get("visual_authenticity")
         if not isinstance(va, dict):
             continue
 
-        evaluated_count += 1
         has_sig = bool(va.get("has_signature"))
         has_stamp = bool(va.get("has_stamp_or_seal"))
         stamp_text = str(va.get("stamp_text") or "").strip()
+        signatory_name = str(va.get("signatory_name") or "").strip()
+        auth_notes = str(va.get("authenticity_notes") or "").strip()
+
+        documents_info[slot] = {
+            "has_signature": has_sig,
+            "has_stamp_or_seal": has_stamp,
+            "stamp_text": stamp_text or None,
+            "signatory_name": signatory_name or None,
+            "authenticity_notes": auth_notes,
+        }
+        if stamp_text:
+            detected_stamps.append(stamp_text)
+
+        if slot not in ("bank_proof", "compliance_doc"):
+            continue
+
+        evaluated_count += 1
 
         if not has_sig and not has_stamp:
             missing_slots.append(slot)
@@ -647,6 +663,7 @@ def verify_stamp_signature(
             "passed": False,
             "issue_type": "STAMP_MISMATCH",
             "missing_slots": missing_slots,
+            "documents": documents_info,
             "message": "Stamp mismatch: " + " ".join(mismatch_msgs),
         }
 
@@ -656,16 +673,19 @@ def verify_stamp_signature(
             "passed": False,
             "issue_type": "MISSING_STAMP_SIGNATURE",
             "missing_slots": missing_slots,
+            "documents": documents_info,
             "message": "Unsigned document: " + " ".join(missing_msgs),
         }
 
+    stamp_preview = f" (Stamp: '{detected_stamps[0]}')" if detected_stamps else ""
     return {
         "status": "PASS",
         "passed": True,
         "issue_type": "NONE",
         "missing_slots": [],
+        "documents": documents_info,
         "message": (
-            "Stamp & signature detected and consistent."
+            f"Stamp & signature detected and consistent{stamp_preview}."
             if evaluated_count > 0
             else "Stamp & signature check passed."
         ),

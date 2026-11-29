@@ -47,6 +47,84 @@ const INITIAL_STEPS = [
   { id: 'cross_verify_fields', label: 'cross_verify_fields', group: 'judgment' },
 ]
 
+const STEP_DESCRIPTIONS = {
+  parse_tax_cert: 'Classifies the tax certificate and extracts legal name, trade name, and tax ID.',
+  parse_bank_proof: 'Extracts account holder, account number, bank code, and visual stamp/signature.',
+  parse_compliance_doc: 'Extracts certified entity, expiry date, and visual stamp/signature.',
+  validate_jurisdiction_format: 'Checks GSTIN/IFSC (India) or EIN/Routing (US) against jurisdiction regex.',
+  check_document_expiry: 'Verifies compliance certificate expiry date against today.',
+  verify_stamp_signature: 'Evaluates extracted visual_authenticity (signature, seal, and stamp text).',
+  verify_gst_registry: 'Queries mock GST registry for registration status (3-state: PASS / FAIL / SKIPPED).',
+  verify_bank_registry: 'Queries mock Bank/IFSC registry for active status and holder alignment.',
+  check_duplicates_watchlist: 'Screens OFAC/sanctions watchlist and existing finalized tickets.',
+  cross_verify_fields: 'Compares submitted form fields against all parsed documents for conflicts or DBA.',
+}
+
+function getStepDetailPairs(stepId, state) {
+  const d = state?.details
+  if (!d || typeof d !== 'object') return []
+  const pairs = []
+
+  if (stepId.startsWith('parse_')) {
+    if (d.classified_type) pairs.push(['Classified As', d.classified_type])
+    if (d.confidence != null) pairs.push(['Confidence', `${Math.round(d.confidence * 100)}%`])
+    if (d.entity_name) pairs.push(['Entity', d.entity_name])
+    if (d.account_holder_name) pairs.push(['Holder', d.account_holder_name])
+    if (d.tax_id) pairs.push(['Tax ID', d.tax_id])
+    if (d.bank_code) pairs.push(['Bank Code', d.bank_code])
+    if (d.expiry_date) pairs.push(['Expiry', d.expiry_date])
+    if (d.visual_authenticity) {
+      pairs.push([
+        'Stamp / Sig',
+        `Sig: ${d.visual_authenticity.has_signature ? 'Yes' : 'No'} · Stamp: ${
+          d.visual_authenticity.has_stamp_or_seal ? 'Yes' : 'No'
+        }`,
+      ])
+    }
+  } else if (stepId === 'validate_jurisdiction_format') {
+    if (d.tax_id_valid != null) pairs.push(['Tax ID Format', d.tax_id_valid ? 'Valid' : 'Invalid'])
+    if (d.bank_code_valid != null)
+      pairs.push(['Bank Code Format', d.bank_code_valid ? 'Valid' : 'Invalid'])
+  } else if (stepId === 'check_document_expiry') {
+    if (d.expiry_date) pairs.push(['Expiry Date', d.expiry_date])
+    if (d.status) pairs.push(['Validity', d.status])
+  } else if (stepId === 'verify_stamp_signature') {
+    if (d.issue_type && d.issue_type !== 'NONE') pairs.push(['Issue', d.issue_type])
+    if (Array.isArray(d.missing_slots) && d.missing_slots.length > 0) {
+      pairs.push(['Missing In', d.missing_slots.join(', ')])
+    }
+    const docsInfo = d.documents || {}
+    for (const [slot, label] of [
+      ['bank_proof', 'Bank'],
+      ['compliance_doc', 'Compliance'],
+      ['tax_cert', 'Tax'],
+    ]) {
+      const info = docsInfo[slot]
+      if (!info) continue
+      pairs.push([
+        `${label} Auth`,
+        `Sig: ${info.has_signature ? 'Yes' : 'No'} · Stamp: ${info.has_stamp_or_seal ? 'Yes' : 'No'}`,
+      ])
+      if (info.stamp_text) pairs.push([`${label} Stamp`, info.stamp_text])
+      if (info.signatory_name) pairs.push([`${label} Signatory`, info.signatory_name])
+      if (info.authenticity_notes) pairs.push([`${label} Notes`, info.authenticity_notes])
+    }
+  } else if (stepId === 'verify_gst_registry' || stepId === 'verify_bank_registry') {
+    if (d.status) pairs.push(['Registry State', d.status])
+    if (d.record?.legal_name) pairs.push(['Registered Name', d.record.legal_name])
+    if (d.record?.bank_name) pairs.push(['Bank', `${d.record.bank_name} (${d.record.branch || ''})`])
+    if (d.record?.verified_holder_name) pairs.push(['Holder', d.record.verified_holder_name])
+  } else if (stepId === 'check_duplicates_watchlist') {
+    pairs.push(['Watchlist Hit', d.watchlist_hit ? 'Yes' : 'No'])
+    pairs.push(['Duplicate Hit', d.duplicate_hit ? 'Yes' : 'No'])
+  } else if (stepId === 'cross_verify_fields') {
+    if (d.overall_classification) pairs.push(['Classification', d.overall_classification])
+    if (Array.isArray(d.comparisons)) pairs.push(['Fields Compared', String(d.comparisons.length)])
+  }
+
+  return pairs.slice(0, 8)
+}
+
 function makeInitialTracker() {
   const map = {}
   for (const s of INITIAL_STEPS) {
@@ -88,6 +166,84 @@ function formatDuration(ms) {
   if (ms == null) return null
   if (ms < 1000) return `${Math.round(ms)}ms`
   return `${(ms / 1000).toFixed(2)}s`
+}
+
+function ConfettiBurst() {
+  const canvasRef = useRef(null)
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    let rafId = 0
+
+    const resize = () => {
+      canvas.width = window.innerWidth
+      canvas.height = window.innerHeight
+    }
+    resize()
+    window.addEventListener('resize', resize)
+
+    const palette = ['#059669', '#10B981', '#111827', '#F59E0B', '#3B82F6', '#6366F1']
+    const cx = canvas.width / 2
+    const cy = canvas.height * 0.36
+    const particles = Array.from({ length: 85 }, () => {
+      const angle = Math.random() * Math.PI * 2
+      const speed = 2.2 + Math.random() * 4.5
+      return {
+        x: cx + (Math.random() - 0.5) * 140,
+        y: cy + (Math.random() - 0.5) * 40,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 2.5,
+        w: 5 + Math.random() * 5,
+        h: 3 + Math.random() * 4,
+        rot: Math.random() * Math.PI * 2,
+        vRot: (Math.random() - 0.5) * 0.1,
+        color: palette[Math.floor(Math.random() * palette.length)],
+        life: 1,
+      }
+    })
+
+    const tick = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      let alive = false
+      for (const p of particles) {
+        p.vy += 0.09 // gentle gravity
+        p.vx *= 0.992
+        p.x += p.vx
+        p.y += p.vy
+        p.rot += p.vRot
+        p.life -= 0.0055
+        if (p.life > 0 && p.y < canvas.height + 20) {
+          alive = true
+          ctx.save()
+          ctx.globalAlpha = Math.max(0, Math.min(1, p.life))
+          ctx.translate(p.x, p.y)
+          ctx.rotate(p.rot)
+          ctx.fillStyle = p.color
+          ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h)
+          ctx.restore()
+        }
+      }
+      if (alive) {
+        rafId = requestAnimationFrame(tick)
+      }
+    }
+
+    rafId = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(rafId)
+      window.removeEventListener('resize', resize)
+    }
+  }, [])
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="pointer-events-none fixed inset-0 z-[60]"
+      aria-hidden="true"
+    />
+  )
 }
 
 const TOOL_STATUS_MESSAGES = {
@@ -254,7 +410,7 @@ export default function VendorPortal() {
   const [ticket, setTicket] = useState(null)
   const [tracker, setTracker] = useState(makeInitialTracker)
   const [extractedData, setExtractedData] = useState({})
-  const [extractedExpanded, setExtractedExpanded] = useState(true)
+  const [extractedModalOpen, setExtractedModalOpen] = useState(false)
   const [chatHistory, setChatHistory] = useState([])
   const [liveStatusMsg, setLiveStatusMsg] = useState('')
 
@@ -271,6 +427,7 @@ export default function VendorPortal() {
   const [previewDoc, setPreviewDoc] = useState(null)
   const [ticketModal, setTicketModal] = useState(null)
   const [ticketDownloaded, setTicketDownloaded] = useState(false)
+  const [hoveredStepId, setHoveredStepId] = useState(null)
   const chatBottomRef = useRef(null)
 
   useEffect(() => {
@@ -394,6 +551,8 @@ export default function VendorPortal() {
           timestamp: log.created_at
             ? new Date(log.created_at).toLocaleTimeString([], { hour12: false })
             : null,
+          cacheHit: Boolean(log.details.cache_hit),
+          details: log.details.result || null,
         }
       }
     }
@@ -401,12 +560,13 @@ export default function VendorPortal() {
       for (const [k, v] of Object.entries(savedTools)) {
         if (nextTracker[k] && nextTracker[k].status === 'pending') {
           nextTracker[k] = {
-            status: v.passed === false || v.flagged ? 'flag' : 'pass',
+            status: v.passed === false || v.flagged ? 'flag' : v.status === 'SKIPPED' ? 'skipped' : 'pass',
             summary: v.message || v.summary || 'Completed',
             round: t.clarification_round || 0,
             startedAt: null,
             durationMs: null,
             timestamp: null,
+            details: v,
           }
         }
       }
@@ -576,6 +736,7 @@ export default function VendorPortal() {
             durationMs,
             timestamp: ts,
             cacheHit: Boolean(data.cache_hit),
+            details: data.data || null,
           },
         }
       })
@@ -1852,10 +2013,12 @@ export default function VendorPortal() {
             <div className="relative pl-4">
               <div className="absolute left-[7px] top-2 bottom-2 w-px bg-[#E5E7EB]" />
               <div className="space-y-2.5">
-                {INITIAL_STEPS.map((step) => {
+                {INITIAL_STEPS.map((step, stepIdx) => {
                   const state = tracker[step.id] || { status: 'pending', summary: 'Queued' }
                   const st = state.status
                   const durationStr = formatDuration(state.durationMs)
+                  const isHovered = hoveredStepId === step.id
+                  const detailPairs = getStepDetailPairs(step.id, state)
 
                   let nodeDot = (
                     <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-gray-300 bg-white">
@@ -1924,8 +2087,13 @@ export default function VendorPortal() {
                   }
 
                   return (
-                    <div key={step.id} className="relative pl-3">
-                      <div className="absolute -left-4 top-0.5 z-10">{nodeDot}</div>
+                    <div
+                      key={step.id}
+                      onMouseEnter={() => setHoveredStepId(step.id)}
+                      onMouseLeave={() => setHoveredStepId((prev) => (prev === step.id ? null : prev))}
+                      className="relative pl-3 rounded-md py-0.5 transition-colors hover:bg-[#F8FAFC] cursor-default"
+                    >
+                      <div className="absolute -left-4 top-1 z-10">{nodeDot}</div>
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="font-mono text-xs font-medium text-[#111827] truncate">
@@ -1959,6 +2127,59 @@ export default function VendorPortal() {
                           {state.summary}
                         </p>
                       )}
+
+                      {isHovered && (
+                        <div
+                          className={`pointer-events-none absolute left-0 right-0 z-40 rounded-lg border border-[#D1D5DB] bg-white p-3 shadow-md ${
+                            stepIdx >= 5 ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E7EB] pb-2 mb-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono text-xs font-semibold text-[#111827] truncate">
+                                {step.id}
+                              </span>
+                              <span className="rounded border border-[#E5E7EB] bg-[#F8F9FA] px-1.5 py-0.5 font-mono text-[10px] text-[#6B7280]">
+                                {step.group}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {state.round > 0 && (
+                                <span className="font-mono text-[10px] text-[#6B7280]">
+                                  R{state.round}
+                                </span>
+                              )}
+                              {durationStr && (
+                                <span className="font-mono text-[10px] tabular-nums text-[#6B7280]">
+                                  {durationStr}
+                                </span>
+                              )}
+                              {statusBadge}
+                            </div>
+                          </div>
+
+                          <p className="text-xs text-[#4B5563] leading-relaxed">
+                            {STEP_DESCRIPTIONS[step.id]}
+                          </p>
+
+                          {state.summary && st !== 'pending' && (
+                            <p className="mt-1.5 rounded border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-1.5 text-xs text-[#111827] leading-snug">
+                              {state.summary}
+                            </p>
+                          )}
+
+                          {detailPairs.length > 0 && (
+                            <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-[#F3F4F6] pt-2 text-[11px]">
+                              {detailPairs.map(([k, v]) => (
+                                <div key={k} className="truncate">
+                                  <span className="text-[#6B7280]">{k}:</span>{' '}
+                                  <span className="font-mono font-medium text-[#111827]">{v}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )
                 })}
@@ -1966,156 +2187,61 @@ export default function VendorPortal() {
             </div>
           </div>
 
-          {/* Extracted Document Fields */}
-          <div className="flex-1 min-h-0 flex flex-col rounded-lg border border-[#D1D5DB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.06)] overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setExtractedExpanded((v) => !v)}
-              className="shrink-0 flex w-full items-center justify-between border-b border-[#E5E7EB] px-4 py-2.5 text-left hover:bg-gray-50"
-            >
+          {/* Extracted Document Fields (Click to open popup) */}
+          <button
+            type="button"
+            onClick={() => setExtractedModalOpen(true)}
+            className="shrink-0 w-full rounded-lg border border-[#D1D5DB] bg-white px-4 py-3 text-left shadow-[0_1px_2px_rgba(17,24,39,0.06)] hover:border-[#111827] hover:bg-[#F8FAFC] transition-colors"
+          >
+            <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[#111827]">
                   Extracted Document Fields
                 </h3>
-                <p className="text-xs text-[#6B7280]">Structured multimodal output</p>
+                <p className="text-xs text-[#6B7280] mt-0.5">
+                  Click to view parsed multimodal fields &amp; authenticity
+                </p>
               </div>
-              {extractedExpanded ? (
-                <ChevronDown className="h-4 w-4 text-[#6B7280]" />
-              ) : (
-                <ChevronRight className="h-4 w-4 text-[#6B7280]" />
-              )}
-            </button>
-
-            {extractedExpanded && (
-              <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
-                {[
-                  {
-                    slot: 'tax_cert',
-                    title: 'tax_cert',
-                    expect: 'entity_name, trade_name, tax_id',
-                  },
-                  {
-                    slot: 'bank_proof',
-                    title: 'bank_proof',
-                    expect: 'account_holder_name, account_number, bank_code',
-                  },
-                  {
-                    slot: 'compliance_doc',
-                    title: 'compliance_doc',
-                    expect: 'entity_name, expiry_date',
-                  },
-                ].map(({ slot, title, expect }) => {
-                  const doc = extractedData[slot]
-                  if (!doc) {
-                    const attached = files[slot]
-                    return (
-                      <div
-                        key={slot}
-                        className="rounded-md border border-dashed border-[#E5E7EB] bg-[#F8F9FA] px-3 py-2 text-xs"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono font-medium text-[#111827]">{title}</span>
-                          <span className="font-mono text-xs text-[#6B7280]">
-                            {attached ? attached.name : 'awaiting_file'}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 font-mono text-xs text-[#6B7280]">{expect}</p>
-                      </div>
-                    )
-                  }
-                  return (
-                    <div
-                      key={slot}
-                      className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5 text-xs space-y-1"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono font-semibold text-[#111827] text-xs">
-                          {title}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          {(files[slot] || ticket?.id) && (
-                            <button
-                              type="button"
-                              onClick={() => openDocumentPreview(slot)}
-                              className="inline-flex items-center gap-1 rounded border border-[#D1D5DB] bg-white px-1.5 py-0.5 text-xs font-medium text-[#111827] hover:bg-gray-50"
-                              title={`Review ${title}`}
-                            >
-                              <Eye className="h-2.5 w-2.5 text-[#6B7280]" />
-                              Review
-                            </button>
-                          )}
-                          <span
-                            className={`rounded-md border px-1.5 py-0.5 font-mono text-xs font-medium ${
-                              doc.matches_expected_type
-                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                : 'border-rose-200 bg-rose-50 text-rose-700'
-                            }`}
-                          >
-                            {doc.classified_type} ({Math.round((doc.confidence || 0) * 100)}%)
-                          </span>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-0.5 text-xs text-[#6B7280]">
-                        {doc.entity_name && (
-                          <div className="col-span-2 truncate">
-                            <span>Entity:</span>{' '}
-                            <span className="font-medium text-[#111827]">{doc.entity_name}</span>
-                          </div>
-                        )}
-                        {doc.trade_name && (
-                          <div className="col-span-2 truncate">
-                            <span>DBA:</span>{' '}
-                            <span className="font-medium text-[#111827]">{doc.trade_name}</span>
-                          </div>
-                        )}
-                        {doc.tax_id && (
-                          <div className="truncate">
-                            <span>Tax ID:</span>{' '}
-                            <span className="font-mono text-[#111827]">{doc.tax_id}</span>
-                          </div>
-                        )}
-                        {doc.account_holder_name && (
-                          <div className="col-span-2 truncate">
-                            <span>Holder:</span>{' '}
-                            <span className="font-medium text-[#111827]">{doc.account_holder_name}</span>
-                          </div>
-                        )}
-                        {doc.account_number && (
-                          <div className="truncate">
-                            <span>Acct #:</span>{' '}
-                            <span className="font-mono text-[#111827]">{doc.account_number}</span>
-                          </div>
-                        )}
-                        {doc.bank_code && (
-                          <div className="truncate">
-                            <span>Code:</span>{' '}
-                            <span className="font-mono text-[#111827]">{doc.bank_code}</span>
-                          </div>
-                        )}
-                        {doc.expiry_date && (
-                          <div className="truncate">
-                            <span>Expiry:</span>{' '}
-                            <span className="font-mono tabular-nums text-[#111827]">{doc.expiry_date}</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-xs font-medium text-[#111827] tabular-nums">
+                  {['tax_cert', 'bank_proof', 'compliance_doc'].filter((s) => Boolean(extractedData[s])).length}/3 parsed
+                </span>
+                <Eye className="h-4 w-4 text-[#6B7280]" />
               </div>
-            )}
-          </div>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {['tax_cert', 'bank_proof', 'compliance_doc'].map((slot) => {
+                const doc = extractedData[slot]
+                return (
+                  <span
+                    key={slot}
+                    className={`rounded border px-2 py-0.5 font-mono text-[11px] ${
+                      doc
+                        ? doc.matches_expected_type
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-rose-200 bg-rose-50 text-rose-700'
+                        : 'border-[#E5E7EB] bg-[#F8F9FA] text-[#6B7280]'
+                    }`}
+                  >
+                    {slot}
+                    {doc ? ` · ${Math.round((doc.confidence || 0) * 100)}%` : ' · pending'}
+                  </span>
+                )
+              })}
+            </div>
+          </button>
         </aside>
       </div>
 
       {/* Ticket Congratulations & Download Popup */}
       {ticketModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
-          <div className="w-full max-w-2xl rounded-lg border border-[#D1D5DB] bg-white shadow-sm overflow-hidden">
+          <ConfettiBurst />
+          <div className="animate-pop-in w-full max-w-2xl rounded-lg border border-[#D1D5DB] bg-white shadow-sm overflow-hidden">
             <div className="flex items-center justify-between border-b border-[#E5E7EB] bg-[#F8FAFC] px-5 py-3.5">
               <div className="flex items-center gap-2.5">
                 <span
-                  className={`flex h-7 w-7 items-center justify-center rounded-md border ${
+                  className={`relative flex h-7 w-7 items-center justify-center rounded-md border ${
                     ticketModal.status === 'APPROVED'
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                       : ticketModal.status === 'REJECTED'
@@ -2123,7 +2249,10 @@ export default function VendorPortal() {
                       : 'border-amber-200 bg-amber-50 text-amber-700'
                   }`}
                 >
-                  <CheckCircle2 className="h-4 w-4" />
+                  {ticketModal.status === 'APPROVED' && (
+                    <span className="absolute inset-0 rounded-md bg-emerald-400/40 animate-ping" />
+                  )}
+                  <CheckCircle2 className="relative h-4 w-4" />
                 </span>
                 <div>
                   <h3 className="text-sm font-semibold text-[#111827]">
@@ -2189,6 +2318,208 @@ export default function VendorPortal() {
                   )}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Extracted Document Fields Popup Modal */}
+      {extractedModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
+          <div className="animate-pop-in flex max-h-[85vh] w-full max-w-2xl flex-col rounded-lg border border-[#D1D5DB] bg-white shadow-sm overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between border-b border-[#E5E7EB] bg-[#F8FAFC] px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-semibold text-[#111827]">
+                  Extracted Document Fields
+                </h3>
+                <p className="text-xs text-[#6B7280]">
+                  Structured multimodal extraction and visual stamp/signature authenticity
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExtractedModalOpen(false)}
+                className="rounded-md p-1.5 text-[#6B7280] hover:bg-gray-200/70 hover:text-[#111827]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-[#F8F9FA]">
+              {[
+                {
+                  slot: 'tax_cert',
+                  title: 'tax_cert',
+                  expect: 'entity_name, trade_name, tax_id',
+                },
+                {
+                  slot: 'bank_proof',
+                  title: 'bank_proof',
+                  expect: 'account_holder_name, account_number, bank_code',
+                },
+                {
+                  slot: 'compliance_doc',
+                  title: 'compliance_doc',
+                  expect: 'entity_name, expiry_date',
+                },
+              ].map(({ slot, title, expect }) => {
+                const doc = extractedData[slot]
+                if (!doc) {
+                  const attached = files[slot]
+                  return (
+                    <div
+                      key={slot}
+                      className="rounded-lg border border-dashed border-[#D1D5DB] bg-white px-4 py-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono font-semibold text-[#111827]">{title}</span>
+                        <span className="font-mono text-xs text-[#6B7280]">
+                          {attached ? attached.name : 'awaiting_file'}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-xs text-[#6B7280]">Expected: {expect}</p>
+                    </div>
+                  )
+                }
+
+                const va = doc.visual_authenticity
+                return (
+                  <div
+                    key={slot}
+                    className="rounded-lg border border-[#E5E7EB] bg-white p-4 text-xs space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F3F4F6] pb-2">
+                      <span className="font-mono text-xs font-semibold text-[#111827]">{title}</span>
+                      <div className="flex items-center gap-2">
+                        {(files[slot] || ticket?.id) && (
+                          <button
+                            type="button"
+                            onClick={() => openDocumentPreview(slot)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#D1D5DB] bg-white px-2 py-1 text-xs font-medium text-[#111827] hover:bg-gray-50"
+                          >
+                            <Eye className="h-3 w-3 text-[#6B7280]" />
+                            Review File
+                          </button>
+                        )}
+                        <span
+                          className={`rounded-md border px-2 py-0.5 font-mono text-xs font-medium ${
+                            doc.matches_expected_type
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-rose-200 bg-rose-50 text-rose-700'
+                          }`}
+                        >
+                          {doc.classified_type} ({Math.round((doc.confidence || 0) * 100)}%)
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs text-[#6B7280]">
+                      {doc.entity_name && (
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wider text-gray-400">
+                            Entity Name
+                          </span>
+                          <span className="font-medium text-[#111827]">{doc.entity_name}</span>
+                        </div>
+                      )}
+                      {doc.trade_name && (
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wider text-gray-400">
+                            Trade Name / DBA
+                          </span>
+                          <span className="font-medium text-[#111827]">{doc.trade_name}</span>
+                        </div>
+                      )}
+                      {doc.tax_id && (
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wider text-gray-400">
+                            Tax ID
+                          </span>
+                          <span className="font-mono text-[#111827]">{doc.tax_id}</span>
+                        </div>
+                      )}
+                      {doc.account_holder_name && (
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wider text-gray-400">
+                            Account Holder
+                          </span>
+                          <span className="font-medium text-[#111827]">
+                            {doc.account_holder_name}
+                          </span>
+                        </div>
+                      )}
+                      {doc.account_number && (
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wider text-gray-400">
+                            Account Number
+                          </span>
+                          <span className="font-mono text-[#111827]">{doc.account_number}</span>
+                        </div>
+                      )}
+                      {doc.bank_code && (
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wider text-gray-400">
+                            Bank / IFSC Code
+                          </span>
+                          <span className="font-mono text-[#111827]">{doc.bank_code}</span>
+                        </div>
+                      )}
+                      {doc.expiry_date && (
+                        <div>
+                          <span className="block text-[10px] uppercase tracking-wider text-gray-400">
+                            Expiry Date
+                          </span>
+                          <span className="font-mono tabular-nums text-[#111827]">
+                            {doc.expiry_date}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {va && (
+                      <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F3F4F6] pt-2">
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-mono text-[11px] ${
+                            va.has_signature
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-amber-200 bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          Signature: {va.has_signature ? 'Detected' : 'Missing'}
+                        </span>
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-mono text-[11px] ${
+                            va.has_stamp_or_seal
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-amber-200 bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          Stamp: {va.has_stamp_or_seal ? 'Detected' : 'Missing'}
+                        </span>
+                        {va.stamp_text && (
+                          <span className="rounded border border-[#E5E7EB] bg-[#F8F9FA] px-1.5 py-0.5 font-mono text-[11px] text-[#111827]">
+                            {va.stamp_text}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {doc.notes && (
+                      <p className="text-xs text-[#6B7280] leading-relaxed">{doc.notes}</p>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="shrink-0 flex justify-end border-t border-[#E5E7EB] bg-white px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setExtractedModalOpen(false)}
+                className="rounded-md bg-[#111827] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1F2937]"
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>
