@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Download,
   Eye,
   FileCheck2,
   FileText,
@@ -29,6 +30,7 @@ import { askTicketQuestion, getTicketDocumentUrl, startVendorSession, streamMult
 import { DEMO_SCENARIOS } from '../demoScenarios'
 import DocumentPreviewModal from './DocumentPreviewModal'
 import { RiskBadge, StatusBadge } from './StatusBadges'
+import { downloadTicketDataUrl, generateTicketImageDataUrl } from '../utils/ticketImage'
 
 const ALLOWED_EXTS = ['.pdf', '.png', '.jpg', '.jpeg', '.webp']
 
@@ -267,6 +269,8 @@ export default function VendorPortal() {
   const [qaBusy, setQaBusy] = useState(false)
   const [hasAskedQuestion, setHasAskedQuestion] = useState(false)
   const [previewDoc, setPreviewDoc] = useState(null)
+  const [ticketModal, setTicketModal] = useState(null)
+  const [ticketDownloaded, setTicketDownloaded] = useState(false)
   const chatBottomRef = useRef(null)
 
   useEffect(() => {
@@ -1273,21 +1277,24 @@ export default function VendorPortal() {
                   'vendor-noreply@example.com'
                 const emailExpanded = Boolean(expandedEmailIds[msg.id])
 
+                const sub = ticket?.submitted_data || formData
+                const quickVerdict = reasoningLines[0] || tc.summary
+
                 return (
                   <div
                     key={msg.id}
                     className="bg-white border border-gray-200 rounded-lg overflow-hidden shadow-xs"
                   >
-                    {/* 1. Header Strip */}
+                    {/* 1. Compact Ticket Stub Header */}
                     <div
-                      className={`px-5 py-3.5 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 ${headerTint}`}
+                      className={`px-4 py-2.5 border-b border-dashed border-gray-300 flex flex-wrap items-center justify-between gap-2 ${headerTint}`}
                     >
                       <div className="flex items-center gap-2">
                         <StatusBadge status={tc.status} />
                         <RiskBadge riskLevel={tc.risk_level} />
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-sm font-semibold text-gray-900">
+                        <span className="font-mono text-sm font-bold text-gray-900">
                           {tc.ticket_code}
                         </span>
                         {tc.ticket_code && (
@@ -1311,114 +1318,139 @@ export default function VendorPortal() {
                       </div>
                     </div>
 
-                    {/* 2. Decision Summary */}
-                    <div className="px-5 py-4 border-b border-gray-100">
-                      <p className="text-xs font-medium uppercase tracking-wider text-gray-500 mb-1.5">
-                        Verification Verdict
-                      </p>
-                      <div className="space-y-1.5">
-                        {reasoningLines.length > 0 ? (
-                          reasoningLines.map((line, idx) => (
-                            <p key={idx} className="text-sm text-gray-800 leading-relaxed">
-                              {line}
-                            </p>
-                          ))
-                        ) : (
-                          <p className="text-sm text-gray-800 leading-relaxed">{tc.summary}</p>
+                    {/* 2. Compact Entity Strip + Quick Verdict */}
+                    <div className="px-4 py-3 space-y-2.5">
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4 border-b border-gray-100 pb-2.5 text-xs">
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                            Vendor ID
+                          </span>
+                          <span className="font-mono font-medium text-gray-900 truncate block">
+                            {activeVendorId}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                            Entity
+                          </span>
+                          <span className="font-medium text-gray-900 truncate block">
+                            {sub.legal_name || '—'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                            Tax ID
+                          </span>
+                          <span className="font-mono text-gray-800 truncate block">
+                            {sub.tax_id || '—'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                            Bank Code
+                          </span>
+                          <span className="font-mono text-gray-800 truncate block">
+                            {sub.bank_code || '—'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-gray-800 leading-relaxed">{quickVerdict}</p>
+
+                      {/* Compact Outcome Pills */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {passedSteps.length > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-700">
+                            <CheckCircle2 className="h-3 w-3" />
+                            {passedSteps.length} Passed
+                          </span>
+                        )}
+                        {failedChecks.map((fc, idx) => (
+                          <span
+                            key={`fc-${idx}`}
+                            title={fc.detail}
+                            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
+                              tc.status === 'REJECTED'
+                                ? 'border-rose-200 bg-rose-50 text-rose-700'
+                                : 'border-amber-200 bg-amber-50 text-amber-700'
+                            }`}
+                          >
+                            {tc.status === 'REJECTED' ? (
+                              <XCircle className="h-3 w-3 shrink-0" />
+                            ) : (
+                              <AlertTriangle className="h-3 w-3 shrink-0" />
+                            )}
+                            {fc.title}
+                          </span>
+                        ))}
+                        {infoFlags.map((inf, idx) => (
+                          <span
+                            key={`inf-${idx}`}
+                            title={inf.message}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600"
+                          >
+                            <Info className="h-3 w-3 shrink-0" />
+                            {inf.title} · Info
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 3. Slim Footer */}
+                    <div className="px-4 py-2 border-t border-gray-100 bg-gray-50/70 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs text-gray-500 min-w-0">
+                        <Mail className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                        <span className="truncate">
+                          Sent to <span className="font-mono text-gray-700">{recipientEmail}</span>
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const { dataUrl, filename } = generateTicketImageDataUrl({
+                              ticketCode: tc.ticket_code,
+                              status: tc.status,
+                              riskLevel: tc.risk_level,
+                              vendorId: activeVendorId,
+                              submittedData: sub,
+                              reasoningLines,
+                              passedCount: passedSteps.length,
+                              failedChecks,
+                              infoFlags,
+                              recipientEmail,
+                            })
+                            setTicketDownloaded(false)
+                            setTicketModal({
+                              ticketCode: tc.ticket_code,
+                              status: tc.status,
+                              imageUrl: dataUrl,
+                              filename,
+                            })
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-gray-900"
+                        >
+                          <Download className="h-3 w-3 text-gray-500" />
+                          Download
+                        </button>
+                        {tc.vendor_email_draft && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedEmailIds((prev) => ({
+                                ...prev,
+                                [msg.id]: !prev[msg.id],
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-gray-900"
+                          >
+                            {emailExpanded ? 'Hide Email' : 'Email'}
+                          </button>
                         )}
                       </div>
                     </div>
 
-                    {/* 3. Structured Findings & Info Flags */}
-                    {(passedSteps.length > 0 || failedChecks.length > 0 || infoFlags.length > 0) && (
-                      <div className="px-5 py-4 border-b border-gray-100 space-y-3">
-                        <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
-                          Structured Findings
-                        </p>
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          {passedSteps.length > 0 && (
-                            <div className="flex items-start gap-2 rounded-md border border-emerald-200/80 bg-emerald-50/40 px-3 py-2">
-                              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold text-gray-900">
-                                  Passed Checks ({passedSteps.length})
-                                </p>
-                                <p className="text-xs text-gray-600 capitalize">
-                                  {passedSteps.join(', ')}
-                                </p>
-                              </div>
-                            </div>
-                          )}
-
-                          {failedChecks.map((fc, idx) => (
-                            <div
-                              key={`fc-${idx}`}
-                              className={`flex items-start gap-2 rounded-md border px-3 py-2 ${
-                                tc.status === 'REJECTED'
-                                  ? 'border-rose-200 bg-rose-50/50'
-                                  : 'border-amber-200 bg-amber-50/50'
-                              }`}
-                            >
-                              {tc.status === 'REJECTED' ? (
-                                <XCircle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
-                              ) : (
-                                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                              )}
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold text-gray-900">{fc.title}</p>
-                                <p className="text-xs text-gray-600">{fc.detail}</p>
-                              </div>
-                            </div>
-                          ))}
-
-                          {infoFlags.map((inf, idx) => (
-                            <div
-                              key={`inf-${idx}`}
-                              className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2"
-                            >
-                              <Info className="h-4 w-4 text-slate-500 shrink-0 mt-0.5" />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <p className="text-xs font-semibold text-gray-900">{inf.title}</p>
-                                  <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600">
-                                    Skipped · Info
-                                  </span>
-                                </div>
-                                <p className="text-xs text-slate-600 mt-0.5">{inf.message}</p>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* 4. Footer / Action & Email Status */}
-                    <div className="px-5 py-3 bg-gray-50/70 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-xs text-gray-500 min-w-0">
-                        <Mail className="h-3.5 w-3.5 text-gray-400 shrink-0" />
-                        <span className="truncate">
-                          Notification dispatched to{' '}
-                          <span className="font-mono text-gray-700">{recipientEmail}</span>{' '}
-                          (Simulated)
-                        </span>
-                      </div>
-                      {tc.vendor_email_draft && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedEmailIds((prev) => ({
-                              ...prev,
-                              [msg.id]: !prev[msg.id],
-                            }))
-                          }
-                          className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-gray-900"
-                        >
-                          {emailExpanded ? 'Hide Email' : 'View Full Email'}
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Inline Email Preview Drawer (toggled by View Full Email) */}
+                    {/* Inline Email Preview Drawer (toggled by Email button) */}
                     {tc.vendor_email_draft && emailExpanded && (
                       <div className="border-t border-gray-200 bg-white px-5 py-3.5 space-y-2">
                         <div className="flex items-center justify-between">
@@ -2075,6 +2107,92 @@ export default function VendorPortal() {
           </div>
         </aside>
       </div>
+
+      {/* Ticket Congratulations & Download Popup */}
+      {ticketModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
+          <div className="w-full max-w-2xl rounded-lg border border-[#D1D5DB] bg-white shadow-sm overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#E5E7EB] bg-[#F8FAFC] px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={`flex h-7 w-7 items-center justify-center rounded-md border ${
+                    ticketModal.status === 'APPROVED'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : ticketModal.status === 'REJECTED'
+                      ? 'border-rose-200 bg-rose-50 text-rose-700'
+                      : 'border-amber-200 bg-amber-50 text-amber-700'
+                  }`}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-[#111827]">
+                    {ticketModal.status === 'APPROVED'
+                      ? 'Congratulations! Your Verification Ticket is Ready'
+                      : ticketModal.status === 'PENDING'
+                      ? 'Verification Ticket Generated — Pending Review'
+                      : 'Verification Ticket Summary'}
+                  </h3>
+                  <p className="text-xs text-[#6B7280]">
+                    {ticketModal.status === 'APPROVED'
+                      ? 'Your vendor onboarding verification is complete. Save or share your official ticket below.'
+                      : 'Preview your verification ticket below and download a PNG copy for your records.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTicketModal(null)}
+                className="rounded-md p-1.5 text-[#6B7280] hover:bg-gray-200/70 hover:text-[#111827]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="bg-[#F8F9FA] p-5 flex justify-center">
+              <img
+                src={ticketModal.imageUrl}
+                alt={`Verification ticket ${ticketModal.ticketCode}`}
+                className="w-full max-w-[580px] rounded-lg border border-[#E5E7EB] bg-white"
+              />
+            </div>
+
+            <div className="flex items-center justify-between border-t border-[#E5E7EB] bg-white px-5 py-3">
+              <span className="font-mono text-xs text-[#6B7280]">{ticketModal.filename}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTicketModal(null)}
+                  className="rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-medium text-[#111827] hover:bg-gray-50"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadTicketDataUrl(ticketModal.imageUrl, ticketModal.filename)
+                    setTicketDownloaded(true)
+                    setTimeout(() => setTicketDownloaded(false), 2000)
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1F2937]"
+                >
+                  {ticketDownloaded ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      Downloaded!
+                    </>
+                  ) : (
+                    <>
+                      <Download className="h-3.5 w-3.5" />
+                      Download PNG
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Document Preview Modal */}
       <DocumentPreviewModal doc={previewDoc} onClose={closePreviewDoc} />
