@@ -1031,6 +1031,7 @@ def parse_and_classify_doc(
         data = dict(cached["extracted_data"])
         data["expected_type"] = expected_doc_type
         data["matches_expected_type"] = data.get("classified_type") == expected_doc_type
+        data["file_hash"] = file_hash
         data["cache_hit"] = True
         return data
 
@@ -1087,6 +1088,7 @@ Tasks:
 
     data = parsed.model_dump()
     data["matches_expected_type"] = data["classified_type"] == expected_doc_type
+    data["file_hash"] = file_hash
     cache_db.save_cached_parsed_doc(
         file_hash=file_hash,
         doc_type=data.get("classified_type", expected_doc_type),
@@ -1199,6 +1201,7 @@ Return a BatchDocExtractionResult JSON object with fields tax_cert, bank_proof, 
         slot_res = batch_dict.get(slot)
         if slot_res:
             slot_res["matches_expected_type"] = slot_res["classified_type"] == slot
+            slot_res["file_hash"] = file_hashes[slot]
             cache_db.save_cached_parsed_doc(
                 file_hash=file_hashes[slot],
                 doc_type=slot_res.get("classified_type", slot),

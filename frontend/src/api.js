@@ -109,6 +109,23 @@ export async function askTicketQuestion(ticketId, question) {
   return res.json()
 }
 
+export async function downloadAuditCertificatePdf(ticketId, ticketCode) {
+  const res = await fetch(
+    `${API_BASE}/api/tickets/${encodeURIComponent(ticketId)}/audit-certificate`
+  )
+  if (!res.ok) throw await parseErrorResponse(res)
+  const blob = await res.blob()
+  const safeCode = (ticketCode || ticketId || 'ticket').replace(/[^A-Za-z0-9_-]/g, '_')
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `audit-certificate-${safeCode}.pdf`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 /**
  * Stream SSE events from a POST multipart/form-data endpoint (/api/vendor/submit or /api/vendor/clarify).
  * Handles chunked boundaries, `: keepalive` comments, network disconnects, and HTTP errors cleanly.

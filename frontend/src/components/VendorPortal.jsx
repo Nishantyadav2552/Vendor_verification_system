@@ -10,6 +10,7 @@ import {
   Copy,
   Download,
   Eye,
+  FileCheck,
   FileCheck2,
   FileText,
   FileUp,
@@ -27,7 +28,13 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { askTicketQuestion, getTicketDocumentUrl, startVendorSession, streamMultipartSSE } from '../api'
+import {
+  askTicketQuestion,
+  downloadAuditCertificatePdf,
+  getTicketDocumentUrl,
+  startVendorSession,
+  streamMultipartSSE,
+} from '../api'
 import { DEMO_SCENARIOS } from '../demoScenarios'
 import DocumentPreviewModal from './DocumentPreviewModal'
 import DocumentScanCard from './DocumentScanCard'
@@ -481,6 +488,7 @@ export default function VendorPortal() {
   const [previewDoc, setPreviewDoc] = useState(null)
   const [ticketModal, setTicketModal] = useState(null)
   const [ticketDownloaded, setTicketDownloaded] = useState(false)
+  const [certBusyId, setCertBusyId] = useState(null)
   const [hoveredStepId, setHoveredStepId] = useState(null)
   const chatBottomRef = useRef(null)
 
@@ -1779,6 +1787,35 @@ export default function VendorPortal() {
                             {emailExpanded ? 'Hide Email' : 'Email'}
                           </button>
                         )}
+                        <button
+                          type="button"
+                          disabled={certBusyId === (tc.ticket_id || ticket?.id)}
+                          onClick={async () => {
+                            const tid = tc.ticket_id || ticket?.id
+                            if (!tid) return
+                            setCertBusyId(tid)
+                            try {
+                              await downloadAuditCertificatePdf(tid, tc.ticket_code)
+                            } catch (err) {
+                              setStreamError(err.message || 'Failed to download Audit Certificate PDF.')
+                            } finally {
+                              setCertBusyId(null)
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+                        >
+                          {certBusyId === (tc.ticket_id || ticket?.id) ? (
+                            <>
+                              <Loader2 className="h-3 w-3 animate-spin text-gray-500" />
+                              Generating...
+                            </>
+                          ) : (
+                            <>
+                              <FileCheck className="h-3 w-3 text-gray-500" />
+                              Download Audit Certificate (PDF)
+                            </>
+                          )}
+                        </button>
                       </div>
                     </div>
 

@@ -1395,6 +1395,16 @@ async def test_fastapi_endpoints_with_asgi():
             )
             assert ask_404.status_code == 404
 
+            # 10c4. Audit Certificate PDF endpoint
+            cert_res = await client.get(f"/api/tickets/{tid}/audit-certificate")
+            assert cert_res.status_code == 200
+            assert cert_res.headers["content-type"].startswith("application/pdf")
+            assert "audit-certificate-" in cert_res.headers.get("content-disposition", "")
+            assert cert_res.content.startswith(b"%PDF-")
+
+            cert_404 = await client.get("/api/tickets/non-existent-id/audit-certificate")
+            assert cert_404.status_code == 404
+
             # 10d. Delete ticket endpoint removes ticket from reviewer DB
             del_res = await client.delete(f"/api/tickets/{tid}")
             assert del_res.status_code == 200

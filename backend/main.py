@@ -16,6 +16,7 @@ from db import (
     get_onboarding_session_by_vendor,
 )
 from schemas import AskTicketRequest, OverrideRequest, ResendEmailRequest, VendorSessionRequest
+from services.certificate import generate_audit_certificate_pdf
 from tools import answer_ticket_question, send_dummy_email, split_email_subject_body
 
 load_dotenv()
@@ -630,3 +631,29 @@ async def ask_ticket_question(ticket_id: str, req: AskTicketRequest) -> dict[str
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to answer question: {exc}") from exc
+
+
+@app.get("/api/tickets/{ticket_id}/audit-certificate")
+async def download_audit_certificate(ticket_id: str) -> StreamingResponse:
+    try:
+        pdf_buf, ticket_code = await asyncio.to_thread(
+            generate_audit_certificate_pdf,
+            ticket_id,
+            db_client,
+        )
+        safe_code = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in ticket_code)
+        return StreamingResponse(
+            pdf_buf,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f"attachment; filename=audit-certificate-{safe_code}.pdf"
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to generate audit certificate: {exc}"
+        ) from exc

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   Eye,
+  FileCheck,
   FileSearch,
   FileText,
   Filter,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react'
 import {
   deleteTicket,
+  downloadAuditCertificatePdf,
   getTicketDetail,
   getTicketDocumentUrl,
   listSentEmails,
@@ -204,6 +206,7 @@ export default function ReviewerDashboard() {
   const [previewDoc, setPreviewDoc] = useState(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
+  const [certBusy, setCertBusy] = useState(false)
 
   const [activeView, setActiveView] = useState('tickets')
   const [emails, setEmails] = useState([])
@@ -1334,6 +1337,38 @@ export default function ReviewerDashboard() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                {detailData?.ticket && (
+                  <button
+                    type="button"
+                    disabled={certBusy}
+                    onClick={async () => {
+                      setCertBusy(true)
+                      try {
+                        await downloadAuditCertificatePdf(
+                          detailData.ticket.id,
+                          detailData.ticket.ticket_code
+                        )
+                      } catch (err) {
+                        setError(err.message || 'Failed to export Audit PDF.')
+                      } finally {
+                        setCertBusy(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-60"
+                  >
+                    {certBusy ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-500" />
+                        Generating...
+                      </>
+                    ) : (
+                      <>
+                        <FileCheck className="h-3.5 w-3.5 text-gray-500" />
+                        Export Audit PDF
+                      </>
+                    )}
+                  </button>
+                )}
                 {detailData?.ticket && (
                   confirmDeleteId === detailData.ticket.id ? (
                     <div className="inline-flex items-center gap-1">
