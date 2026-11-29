@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Eye,
   FileCheck2,
   FileText,
   FileUp,
@@ -24,8 +25,9 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { startVendorSession, streamMultipartSSE } from '../api'
+import { getTicketDocumentUrl, startVendorSession, streamMultipartSSE } from '../api'
 import { DEMO_SCENARIOS } from '../demoScenarios'
+import DocumentPreviewModal from './DocumentPreviewModal'
 import { RiskBadge, StatusBadge } from './StatusBadges'
 
 const ALLOWED_EXTS = ['.pdf', '.png', '.jpg', '.jpeg', '.webp']
@@ -83,7 +85,7 @@ function formatDuration(ms) {
   return `${(ms / 1000).toFixed(2)}s`
 }
 
-function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, onClear }) {
+function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, onClear, onPreview }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   const [localError, setLocalError] = useState('')
@@ -157,21 +159,39 @@ function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, 
             )}
           </div>
         </div>
-        {file && !disabled ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              onClear(slotKey)
-            }}
-            className="ml-2 rounded p-1 text-gray-400 hover:bg-white hover:text-rose-600"
-            title="Remove file"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+        {file ? (
+          <div className="ml-2 flex items-center gap-1 shrink-0">
+            {onPreview && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onPreview(slotKey, file)
+                }}
+                className="inline-flex items-center gap-1 rounded border border-[#D1D5DB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827] hover:bg-gray-50"
+                title="Review uploaded file"
+              >
+                <Eye className="h-3 w-3 text-[#6B7280]" />
+                Review
+              </button>
+            )}
+            {!disabled && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onClear(slotKey)
+                }}
+                className="rounded p-1 text-gray-400 hover:bg-white hover:text-rose-600"
+                title="Remove file"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         ) : (
-          <span className="ml-2 shrink-0 rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827]">
-            {file ? 'Selected' : 'Browse'}
+          <span className="ml-2 shrink-0 rounded-md border border-[#D1D5DB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#111827]">
+            Browse
           </span>
         )}
       </div>
@@ -209,6 +229,41 @@ export default function VendorPortal() {
   const [fixExplanation, setFixExplanation] = useState('')
   const [fixFile, setFixFile] = useState(null)
   const [copiedTicketId, setCopiedTicketId] = useState(false)
+  const [previewDoc, setPreviewDoc] = useState(null)
+
+  const closePreviewDoc = () => {
+    if (previewDoc?.isObjectUrl && previewDoc?.url) {
+      URL.revokeObjectURL(previewDoc.url)
+    }
+    setPreviewDoc(null)
+  }
+
+  const openDocumentPreview = (slot, explicitFile = null, fallbackName = null) => {
+    const localFile = explicitFile || files[slot]
+    if (localFile) {
+      const objUrl = URL.createObjectURL(localFile)
+      setPreviewDoc({
+        slot,
+        filename: localFile.name,
+        mimeType: localFile.type,
+        subtitle: `${activeVendorId}${ticket?.ticket_code ? ` • ${ticket.ticket_code}` : ''}`,
+        url: objUrl,
+        isObjectUrl: true,
+      })
+      return
+    }
+    if (ticket?.id) {
+      const uploadedPath = ticket?.submitted_data?.uploaded_files?.[slot]
+      const fname = fallbackName || (uploadedPath ? String(uploadedPath).split('/').pop() : `${slot}.pdf`)
+      setPreviewDoc({
+        slot,
+        filename: fname,
+        subtitle: `${activeVendorId}${ticket?.ticket_code ? ` • ${ticket.ticket_code}` : ''}`,
+        url: getTicketDocumentUrl(ticket.id, slot),
+        isObjectUrl: false,
+      })
+    }
+  }
 
   const selectedScenario = useMemo(
     () => DEMO_SCENARIOS.find((s) => s.id === selectedScenarioId) || null,
@@ -688,7 +743,7 @@ export default function VendorPortal() {
       <div className="h-full w-full p-4 sm:p-5 lg:overflow-hidden">
         <div className="grid h-full w-full grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Left Sign-In Card */}
-          <div className="lg:col-span-5 flex h-full flex-col justify-between rounded-lg border border-[#E5E7EB] bg-white p-6 shadow-xs overflow-y-auto">
+          <div className="lg:col-span-5 flex h-full flex-col justify-between rounded-lg border border-[#D1D5DB] bg-white p-6 shadow-[0_1px_2px_rgba(17,24,39,0.06)] overflow-y-auto">
             <div className="space-y-5">
               <div className="border-b border-[#E5E7EB] pb-4">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
@@ -805,7 +860,7 @@ export default function VendorPortal() {
           </div>
 
           {/* Right Operational Architecture & 1-Click Scenarios */}
-          <div className="lg:col-span-7 flex h-full flex-col justify-between rounded-lg border border-[#E5E7EB] bg-white p-6 shadow-xs overflow-y-auto gap-4">
+          <div className="lg:col-span-7 flex h-full flex-col justify-between rounded-lg border border-[#D1D5DB] bg-white p-6 shadow-[0_1px_2px_rgba(17,24,39,0.06)] overflow-y-auto gap-4">
             <div className="space-y-3">
               <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-3">
                 <div className="flex items-center gap-2">
@@ -907,7 +962,7 @@ export default function VendorPortal() {
   return (
     <div className="flex h-full w-full flex-col gap-3 px-4 py-3 sm:px-6 lg:overflow-hidden">
       {/* Compact Session & Demo Toolbar */}
-      <div className="shrink-0 rounded-lg border border-[#E5E7EB] bg-white px-4 py-2 shadow-xs">
+      <div className="shrink-0 rounded-lg border border-[#D1D5DB] bg-white px-4 py-2 shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
         <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2.5 py-1 font-mono text-xs font-medium text-[#111827]">
@@ -974,7 +1029,7 @@ export default function VendorPortal() {
       {/* Split-Screen Grid */}
       <div className="flex-1 min-h-0 grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* LEFT PANEL: Operational Intake Thread */}
-        <section className="lg:col-span-7 flex h-full min-h-0 flex-col rounded-lg border border-[#E5E7EB] bg-white shadow-xs overflow-hidden">
+        <section className="lg:col-span-7 flex h-full min-h-0 flex-col rounded-lg border border-[#D1D5DB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.06)] overflow-hidden">
           <div className="shrink-0 flex items-center justify-between border-b border-[#E5E7EB] bg-white px-4 py-2.5">
             <div className="flex items-center gap-2">
               <Terminal className="h-4 w-4 text-[#6B7280]" />
@@ -1072,13 +1127,17 @@ export default function VendorPortal() {
                     </div>
                     <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-[#E5E7EB] pt-2">
                       {Object.entries(fileNames).map(([slot, fname]) => (
-                        <span
+                        <button
                           key={slot}
-                          className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[11px] text-[#111827]"
+                          type="button"
+                          onClick={() => openDocumentPreview(slot, null, fname)}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[11px] text-[#111827] hover:border-[#111827] hover:bg-gray-100"
+                          title={`Review ${fname}`}
                         >
                           <FileText className="h-3 w-3 text-[#6B7280]" />
-                          {fname}
-                        </span>
+                          <span>{fname}</span>
+                          <Eye className="h-3 w-3 text-[#6B7280]" />
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -1284,6 +1343,7 @@ export default function VendorPortal() {
                     disabled={isStreaming}
                     onFileSelect={(k, f) => setFiles((prev) => ({ ...prev, [k]: f }))}
                     onClear={(k) => setFiles((prev) => ({ ...prev, [k]: null }))}
+                    onPreview={(k, f) => openDocumentPreview(k, f)}
                   />
                   <FileDropSlot
                     slotKey="bank_proof"
@@ -1293,6 +1353,7 @@ export default function VendorPortal() {
                     disabled={isStreaming}
                     onFileSelect={(k, f) => setFiles((prev) => ({ ...prev, [k]: f }))}
                     onClear={(k) => setFiles((prev) => ({ ...prev, [k]: null }))}
+                    onPreview={(k, f) => openDocumentPreview(k, f)}
                   />
                   <FileDropSlot
                     slotKey="compliance_doc"
@@ -1302,6 +1363,7 @@ export default function VendorPortal() {
                     disabled={isStreaming}
                     onFileSelect={(k, f) => setFiles((prev) => ({ ...prev, [k]: f }))}
                     onClear={(k) => setFiles((prev) => ({ ...prev, [k]: null }))}
+                    onPreview={(k, f) => openDocumentPreview(k, f)}
                   />
                 </div>
 
@@ -1429,7 +1491,7 @@ export default function VendorPortal() {
         {/* RIGHT PANEL: CI/CD Execution Log + Extracted Document Fields */}
         <aside className="lg:col-span-5 flex h-full min-h-0 flex-col gap-3 overflow-hidden">
           {/* Execution Timeline */}
-          <div className="shrink-0 rounded-lg border border-[#E5E7EB] bg-white p-4 shadow-xs">
+          <div className="shrink-0 rounded-lg border border-[#D1D5DB] bg-white p-4 shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
             <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2.5 mb-3">
               <div>
                 <h2 className="text-sm font-semibold text-[#111827]">Verification Execution Log</h2>
@@ -1557,7 +1619,7 @@ export default function VendorPortal() {
           </div>
 
           {/* Extracted Document Fields */}
-          <div className="flex-1 min-h-0 flex flex-col rounded-lg border border-[#E5E7EB] bg-white shadow-xs overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col rounded-lg border border-[#D1D5DB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.06)] overflow-hidden">
             <button
               type="button"
               onClick={() => setExtractedExpanded((v) => !v)}
@@ -1622,15 +1684,28 @@ export default function VendorPortal() {
                         <span className="font-mono font-semibold text-[#111827] text-[11px]">
                           {title}
                         </span>
-                        <span
-                          className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-                            doc.matches_expected_type
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : 'border-rose-200 bg-rose-50 text-rose-700'
-                          }`}
-                        >
-                          {doc.classified_type} ({Math.round((doc.confidence || 0) * 100)}%)
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {(files[slot] || ticket?.id) && (
+                            <button
+                              type="button"
+                              onClick={() => openDocumentPreview(slot)}
+                              className="inline-flex items-center gap-1 rounded border border-[#D1D5DB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#111827] hover:bg-gray-50"
+                              title={`Review ${title}`}
+                            >
+                              <Eye className="h-2.5 w-2.5 text-[#6B7280]" />
+                              Review
+                            </button>
+                          )}
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                              doc.matches_expected_type
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : 'border-rose-200 bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {doc.classified_type} ({Math.round((doc.confidence || 0) * 100)}%)
+                          </span>
+                        </div>
                       </div>
                       <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-0.5 text-[11px] text-[#6B7280]">
                         {doc.entity_name && (
@@ -1684,6 +1759,9 @@ export default function VendorPortal() {
           </div>
         </aside>
       </div>
+
+      {/* Document Preview Modal */}
+      <DocumentPreviewModal doc={previewDoc} onClose={closePreviewDoc} />
     </div>
   )
 }

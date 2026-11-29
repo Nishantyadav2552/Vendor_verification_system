@@ -6,10 +6,15 @@ from typing import Any, Optional
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from agent import run_verification_workflow
-from db import ConfigurationError, db_client, get_onboarding_session_by_vendor
+from db import (
+    ConfigurationError,
+    db_client,
+    get_onboarding_session,
+    get_onboarding_session_by_vendor,
+)
 from schemas import OverrideRequest, VendorSessionRequest
 
 load_dotenv()
@@ -432,3 +437,56 @@ async def override_ticket_status(ticket_id: str, req: OverrideRequest) -> dict[s
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Override failed: {exc}") from exc
+
+
+@app.delete("/api/tickets/{ticket_id}")
+async def delete_ticket(ticket_id: str) -> dict[str, Any]:
+    try:
+        deleted = db_client.delete_ticket(ticket_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Ticket '{ticket_id}' not found.")
+        return {"deleted": True, "ticket_id": ticket_id}
+    except HTTPException:
+        raise
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to delete ticket: {exc}") from exc
+
+
+@app.get("/api/tickets/{ticket_id}/documents/{doc_slot}")
+async def preview_ticket_document(ticket_id: str, doc_slot: str) -> Response:
+    if doc_slot not in {"tax_cert", "bank_proof", "compliance_doc"}:
+        raise HTTPException(status_code=400, detail=f"Invalid document slot '{doc_slot}'.")
+
+    try:
+        submitted_data: dict[str, Any] = {}
+        ticket = db_client.get_ticket(ticket_id)
+        if ticket:
+            submitted_data = ticket.get("submitted_data") or {}
+        else:
+            sess = get_onboarding_session(ticket_id)
+            if not sess:
+                raise HTTPException(status_code=404, detail=f"Ticket '{ticket_id}' not found.")
+            submitted_data = sess.get("submitted_data") or {}
+
+        uploaded_files = submitted_data.get("uploaded_files") or {}
+        storage_path = uploaded_files.get(doc_slot)
+        if not storage_path:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No uploaded file found for slot '{doc_slot}' on ticket '{ticket_id}'.",
+            )
+
+        file_bytes, mime_type, filename = db_client.download_document(storage_path)
+        return Response(
+            content=file_bytes,
+            media_type=mime_type,
+            headers={"Content-Disposition": f'inline; filename="{filename}"'},
+        )
+    except HTTPException:
+        raise
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to load document: {exc}") from exc

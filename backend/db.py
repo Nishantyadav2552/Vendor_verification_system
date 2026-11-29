@@ -139,6 +139,11 @@ class DatabaseClient:
         )
         return res.data[0]
 
+    def delete_ticket(self, ticket_id: str) -> bool:
+        client = self._get_client()
+        res = client.table("tickets").delete().eq("id", ticket_id).execute()
+        return bool(res.data)
+
     def list_tickets(
         self,
         status: Optional[str] = None,
@@ -357,6 +362,26 @@ class DatabaseClient:
             },
         )
         return f"{self.bucket}/{storage_path}"
+
+    def download_document(self, storage_path: str) -> tuple[bytes, str, str]:
+        client = self._get_client()
+        clean_path = (storage_path or "").strip()
+        prefix = f"{self.bucket}/"
+        if clean_path.startswith(prefix):
+            clean_path = clean_path[len(prefix):]
+
+        file_bytes = client.storage.from_(self.bucket).download(clean_path)
+        filename = clean_path.split("/")[-1] or "document.pdf"
+        lower = filename.lower()
+        if lower.endswith(".png"):
+            mime = "image/png"
+        elif lower.endswith((".jpg", ".jpeg")):
+            mime = "image/jpeg"
+        elif lower.endswith(".webp"):
+            mime = "image/webp"
+        else:
+            mime = "application/pdf"
+        return file_bytes, mime, filename
 
 
 db_client = DatabaseClient()

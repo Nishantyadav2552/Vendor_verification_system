@@ -80,7 +80,7 @@ export default function Navbar() {
   }
 
   return (
-    <header className="shrink-0 z-30 border-b border-[#E5E7EB] bg-white">
+    <header className="shrink-0 z-30 border-b border-[#D1D5DB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.04)]">
       <div className="flex h-14 w-full items-center justify-between px-4 sm:px-6">
         {/* Left: Subtle brand wordmark */}
         <div className="flex items-center gap-2.5">

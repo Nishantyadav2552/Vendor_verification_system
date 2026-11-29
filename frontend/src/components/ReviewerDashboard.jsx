@@ -6,18 +6,28 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Eye,
   FileSearch,
+  FileText,
   Filter,
   History,
   Loader2,
   Maximize2,
   RefreshCw,
   Search,
+  Trash2,
   UserCheck,
   X,
   XCircle,
 } from 'lucide-react'
-import { getTicketDetail, listTickets, overrideTicket } from '../api'
+import {
+  deleteTicket,
+  getTicketDetail,
+  getTicketDocumentUrl,
+  listTickets,
+  overrideTicket,
+} from '../api'
+import DocumentPreviewModal from './DocumentPreviewModal'
 import { RiskBadge, StatusBadge } from './StatusBadges'
 
 function formatDate(iso) {
@@ -151,6 +161,9 @@ export default function ReviewerDashboard() {
   const [overrideBusy, setOverrideBusy] = useState(false)
   const [copiedEmail, setCopiedEmail] = useState(false)
   const [inspectorTab, setInspectorTab] = useState('comparison')
+  const [previewDoc, setPreviewDoc] = useState(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
 
   const loadTicketDetail = useCallback(async (ticketId, openOverlay = false) => {
     setSelectedTicketId(ticketId)
@@ -198,6 +211,26 @@ export default function ReviewerDashboard() {
   useEffect(() => {
     fetchTickets()
   }, [fetchTickets])
+
+  const handleDeleteTicket = async (ticketId) => {
+    if (!ticketId) return
+    setDeleteBusy(true)
+    setError('')
+    try {
+      await deleteTicket(ticketId)
+      setConfirmDeleteId(null)
+      if (selectedTicketId === ticketId) {
+        setSelectedTicketId(null)
+        setDetailData(null)
+        setDrawerOpen(false)
+      }
+      await fetchTickets()
+    } catch (err) {
+      setError(err.message || 'Failed to delete ticket.')
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
 
   const handleOverride = async (newStatus) => {
     if (!selectedTicketId) return
@@ -292,11 +325,48 @@ export default function ReviewerDashboard() {
     }
 
     const t = detailData.ticket
+    const uploadedFiles = t.submitted_data?.uploaded_files || {}
+    const docSlots = ['tax_cert', 'bank_proof', 'compliance_doc'].filter(
+      (slot) => Boolean(uploadedFiles[slot])
+    )
 
     return (
       <div className="flex flex-1 min-h-0 flex-col">
+        {/* Clickable Uploaded Documents Strip */}
+        {docSlots.length > 0 && (
+          <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-[#D1D5DB] bg-[#F8FAFC] px-4 py-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+              Documents:
+            </span>
+            {docSlots.map((slot) => {
+              const rawPath = uploadedFiles[slot]
+              const filename = String(rawPath).split('/').pop() || `${slot}.pdf`
+              return (
+                <button
+                  key={slot}
+                  type="button"
+                  onClick={() =>
+                    setPreviewDoc({
+                      slot,
+                      filename,
+                      subtitle: `${t.ticket_code} • ${t.vendor_id}`,
+                      url: getTicketDocumentUrl(t.id, slot),
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] shadow-[0_1px_2px_rgba(17,24,39,0.04)] hover:border-[#111827] hover:bg-gray-50"
+                  title={`Review ${filename}`}
+                >
+                  <FileText className="h-3 w-3 text-[#6B7280]" />
+                  <span className="font-mono text-[11px]">{slot}</span>
+                  <Eye className="h-3 w-3 text-[#6B7280]" />
+                </button>
+              )
+            })}
+          </div>
+        )}
+
         {/* Inspector Tabs */}
-        <div className="shrink-0 flex items-center gap-1 border-b border-[#E5E7EB] bg-[#F8F9FA] px-4 py-2">
+        <div className="shrink-0 flex items-center gap-1 border-b border-[#D1D5DB] bg-[#F8FAFC] px-4 py-2">
           {[
             { id: 'comparison', label: 'Submitted vs. Extracted' },
             { id: 'trace', label: `Audit Trace (${detailData.audit_logs?.length || 0})` },
@@ -517,29 +587,29 @@ export default function ReviewerDashboard() {
     <div className="flex h-full w-full flex-col gap-3 px-4 py-3 sm:px-6 lg:overflow-hidden">
       {/* 4 Flat White KPI Metric Cards */}
       <div className="shrink-0 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-lg border border-[#E5E7EB] bg-white px-4 py-3 shadow-xs">
+        <div className="rounded-lg border border-[#D1D5DB] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
           <p className="text-xs uppercase tracking-wider text-[#6B7280]">Total Tickets</p>
           <p className="mt-1 text-2xl font-semibold tabular-nums text-[#111827]">{kpis.total}</p>
         </div>
 
-        <div className="rounded-lg border border-[#E5E7EB] bg-white px-4 py-3 shadow-xs">
+        <div className="rounded-lg border border-[#D1D5DB] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
           <p className="text-xs uppercase tracking-wider text-[#6B7280]">Auto-Approved</p>
           <p className="mt-1 text-2xl font-semibold tabular-nums text-[#111827]">{kpis.approved}</p>
         </div>
 
-        <div className="rounded-lg border border-[#E5E7EB] bg-white px-4 py-3 shadow-xs">
+        <div className="rounded-lg border border-[#D1D5DB] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
           <p className="text-xs uppercase tracking-wider text-[#6B7280]">Pending Review</p>
           <p className="mt-1 text-2xl font-semibold tabular-nums text-[#111827]">{kpis.pending}</p>
         </div>
 
-        <div className="rounded-lg border border-[#E5E7EB] bg-white px-4 py-3 shadow-xs">
+        <div className="rounded-lg border border-[#D1D5DB] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
           <p className="text-xs uppercase tracking-wider text-[#6B7280]">Rejected</p>
           <p className="mt-1 text-2xl font-semibold tabular-nums text-[#111827]">{kpis.rejected}</p>
         </div>
       </div>
 
       {/* Filters & Search Bar */}
-      <div className="shrink-0 flex flex-col gap-2.5 rounded-lg border border-[#E5E7EB] bg-white px-4 py-2.5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+      <div className="shrink-0 flex flex-col gap-2.5 rounded-lg border border-[#D1D5DB] bg-white px-4 py-2.5 shadow-[0_1px_2px_rgba(17,24,39,0.06)] sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1 max-w-md">
           <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-[#6B7280]" />
           <input
@@ -597,10 +667,10 @@ export default function ReviewerDashboard() {
       {/* Master-Detail Split Workspace */}
       <div className="flex-1 min-h-0 grid grid-cols-1 gap-4 xl:grid-cols-12">
         {/* Left: Scannable Enterprise Tickets Table */}
-        <div className="xl:col-span-7 flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[#E5E7EB] bg-white shadow-xs">
+        <div className="xl:col-span-7 flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[#D1D5DB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
           <div className="flex-1 min-h-0 overflow-auto">
             <table className="min-w-full divide-y divide-[#E5E7EB] text-left text-sm">
-              <thead className="sticky top-0 z-10 bg-[#F8F9FA] text-xs font-medium uppercase tracking-wider text-[#6B7280] border-b border-[#E5E7EB]">
+              <thead className="sticky top-0 z-10 bg-[#F8FAFC] text-xs font-medium uppercase tracking-wider text-[#6B7280] border-b border-[#D1D5DB]">
                 <tr>
                   <th className="px-4 py-2.5">Ticket</th>
                   <th className="px-4 py-2.5">Vendor ID</th>
@@ -609,19 +679,20 @@ export default function ReviewerDashboard() {
                   <th className="px-4 py-2.5">Status</th>
                   <th className="px-4 py-2.5">Risk</th>
                   <th className="px-4 py-2.5">Created</th>
+                  <th className="px-3 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E7EB] bg-white">
                 {loading ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-xs text-[#6B7280]">
+                    <td colSpan={8} className="px-4 py-12 text-center text-xs text-[#6B7280]">
                       <Loader2 className="mx-auto h-5 w-5 animate-spin text-[#111827] mb-2" />
                       Loading verification tickets...
                     </td>
                   </tr>
                 ) : filteredTickets.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-xs text-[#6B7280]">
+                    <td colSpan={8} className="px-4 py-12 text-center text-xs text-[#6B7280]">
                       <p className="font-semibold text-[#111827]">No verification tickets found</p>
                       <p className="mt-1">
                         Submit a demo scenario in the Vendor Portal to populate the queue.
@@ -634,7 +705,7 @@ export default function ReviewerDashboard() {
                       key={t.id}
                       onClick={() => loadTicketDetail(t.id, window.innerWidth < 1280)}
                       className={`cursor-pointer transition-colors hover:bg-gray-50 ${
-                        selectedTicketId === t.id ? 'bg-gray-50' : ''
+                        selectedTicketId === t.id ? 'bg-[#F8FAFC]' : ''
                       }`}
                     >
                       <td className="px-4 py-2.5 font-mono text-xs font-semibold text-[#111827]">
@@ -656,6 +727,40 @@ export default function ReviewerDashboard() {
                       <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-[#6B7280]">
                         {formatDate(t.created_at)}
                       </td>
+                      <td
+                        className="px-3 py-2.5 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {confirmDeleteId === t.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={deleteBusy}
+                              onClick={() => handleDeleteTicket(t.id)}
+                              className="rounded border border-rose-300 bg-rose-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+                            >
+                              {deleteBusy ? '...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deleteBusy}
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="rounded border border-[#D1D5DB] bg-white px-1.5 py-0.5 text-[11px] font-medium text-[#6B7280] hover:bg-gray-50"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(t.id)}
+                            className="rounded p-1 text-[#6B7280] hover:bg-rose-50 hover:text-rose-700"
+                            title="Delete ticket"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))
                 )}
@@ -665,8 +770,8 @@ export default function ReviewerDashboard() {
         </div>
 
         {/* Right: Persistent Live Inspection Panel */}
-        <aside className="hidden xl:flex xl:col-span-5 h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[#E5E7EB] bg-white shadow-xs">
-          <div className="shrink-0 flex items-center justify-between border-b border-[#E5E7EB] px-4 py-2.5">
+        <aside className="hidden xl:flex xl:col-span-5 h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[#D1D5DB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
+          <div className="shrink-0 flex items-center justify-between border-b border-[#D1D5DB] bg-[#F8FAFC] px-4 py-2.5">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="font-mono text-sm font-semibold text-[#111827] truncate">
@@ -691,14 +796,45 @@ export default function ReviewerDashboard() {
               </p>
             </div>
             {detailData?.ticket && (
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                className="rounded-md border border-[#E5E7EB] p-1.5 text-[#6B7280] hover:bg-gray-50 hover:text-[#111827]"
-                title="Expand wide inspection drawer"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {confirmDeleteId === detailData.ticket.id ? (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={deleteBusy}
+                      onClick={() => handleDeleteTicket(detailData.ticket.id)}
+                      className="rounded-md border border-rose-300 bg-rose-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+                    >
+                      {deleteBusy ? 'Deleting...' : 'Confirm Delete'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deleteBusy}
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="rounded-md border border-[#D1D5DB] bg-white px-2 py-1 text-[11px] font-medium text-[#6B7280] hover:bg-gray-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(detailData.ticket.id)}
+                    className="rounded-md border border-[#D1D5DB] bg-white p-1.5 text-[#6B7280] hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+                    title="Delete ticket"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  className="rounded-md border border-[#D1D5DB] bg-white p-1.5 text-[#6B7280] hover:bg-gray-50 hover:text-[#111827]"
+                  title="Expand wide inspection drawer"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             )}
           </div>
           {renderInspectorBody(true)}
@@ -707,9 +843,9 @@ export default function ReviewerDashboard() {
 
       {/* Slide-Over Inspection Drawer */}
       {drawerOpen && selectedTicketId && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/25">
-          <div className="relative flex h-full w-full max-w-3xl flex-col border-l border-[#E5E7EB] bg-white">
-            <div className="shrink-0 flex items-center justify-between border-b border-[#E5E7EB] px-6 py-4">
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/25">
+          <div className="relative flex h-full w-full max-w-3xl flex-col border-l border-[#D1D5DB] bg-white">
+            <div className="shrink-0 flex items-center justify-between border-b border-[#D1D5DB] bg-[#F8FAFC] px-6 py-4">
               <div>
                 <div className="flex items-center gap-2.5">
                   <h2 className="font-mono text-base font-semibold text-[#111827]">
@@ -730,18 +866,54 @@ export default function ReviewerDashboard() {
                   </span>
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(false)}
-                className="rounded-md p-2 text-[#6B7280] hover:bg-gray-100 hover:text-[#111827]"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                {detailData?.ticket && (
+                  confirmDeleteId === detailData.ticket.id ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={deleteBusy}
+                        onClick={() => handleDeleteTicket(detailData.ticket.id)}
+                        className="rounded-md border border-rose-300 bg-rose-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+                      >
+                        {deleteBusy ? 'Deleting...' : 'Confirm Delete'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deleteBusy}
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs font-medium text-[#6B7280] hover:bg-gray-50"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(detailData.ticket.id)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#6B7280] hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(false)}
+                  className="rounded-md p-2 text-[#6B7280] hover:bg-gray-100 hover:text-[#111827]"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
             {renderInspectorBody(false)}
           </div>
         </div>
       )}
+
+      {/* Uploaded Document Preview Modal */}
+      <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
     </div>
   )
 }

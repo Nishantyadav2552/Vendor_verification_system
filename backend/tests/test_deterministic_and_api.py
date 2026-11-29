@@ -29,6 +29,7 @@ class FakeDB:
         self.messages = []
         self.audit_logs = []
         self.doc_cache = {}
+        self.storage = {}
 
     def is_configured(self):
         return True
@@ -91,6 +92,12 @@ class FakeDB:
         self.tickets[ticket_id].update(updates)
         return self.tickets[ticket_id]
 
+    def delete_ticket(self, ticket_id):
+        if ticket_id in self.tickets:
+            del self.tickets[ticket_id]
+            return True
+        return False
+
     def list_tickets(self, status=None, risk_level=None):
         rows = list(self.tickets.values())
         if status and status != "ALL":
@@ -100,7 +107,12 @@ class FakeDB:
         return rows
 
     def upload_document(self, vendor_id, ticket_id, doc_slot, filename, file_bytes, content_type):
-        return f"vendor-docs/{vendor_id}/{ticket_id}/{doc_slot}_{filename}"
+        path = f"vendor-docs/{vendor_id}/{ticket_id}/{doc_slot}_{filename}"
+        self.storage[path] = (file_bytes, content_type or "application/pdf", filename)
+        return path
+
+    def download_document(self, storage_path):
+        return self.storage[storage_path]
 
     def add_chat_message(self, ticket_id, sender, message_type, content):
         entry = {
@@ -1149,6 +1161,26 @@ async def test_fastapi_endpoints_with_asgi():
             assert sub_done.status_code == 200
             assert sub_done.json()["already_verified"] is True
             assert sub_done.json()["ticket"]["id"] == tid
+
+            # 10c. Document preview endpoint returns uploaded PDF bytes
+            doc_res = await client.get(f"/api/tickets/{tid}/documents/tax_cert")
+            assert doc_res.status_code == 200
+            assert doc_res.headers["content-type"].startswith("application/pdf")
+            assert doc_res.content == b"%PDF"
+
+            bad_slot = await client.get(f"/api/tickets/{tid}/documents/unknown_slot")
+            assert bad_slot.status_code == 400
+
+            # 10d. Delete ticket endpoint removes ticket from reviewer DB
+            del_res = await client.delete(f"/api/tickets/{tid}")
+            assert del_res.status_code == 200
+            assert del_res.json()["deleted"] is True
+
+            get_deleted = await client.get(f"/api/tickets/{tid}")
+            assert get_deleted.status_code == 404
+
+            del_again = await client.delete(f"/api/tickets/{tid}")
+            assert del_again.status_code == 404
 
     # 11. Graceful error handling when GEMINI_API_KEY is missing on /api/vendor/submit
     with (
