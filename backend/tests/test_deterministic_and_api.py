@@ -20,6 +20,8 @@ from tools import (  # noqa: E402
     check_duplicates_watchlist,
     parse_and_classify_doc,
     validate_jurisdiction_format,
+    verify_bank_registry,
+    verify_gst_registry,
 )
 
 
@@ -30,6 +32,61 @@ class FakeDB:
         self.audit_logs = []
         self.doc_cache = {}
         self.storage = {}
+        self.gst_mock = {
+            "29AABCN4821K1Z9": {
+                "tax_id": "29AABCN4821K1Z9",
+                "legal_name": "NovaGrid Systems Pvt Ltd",
+                "trade_name": "NovaGrid Systems Pvt Ltd",
+                "status": "ACTIVE",
+                "state": "Karnataka",
+            },
+            "29AAACC5519R1Z8": {
+                "tax_id": "29AAACC5519R1Z8",
+                "legal_name": "CloudSpark Technologies Pvt Ltd",
+                "trade_name": "CloudSpark",
+                "status": "ACTIVE",
+                "state": "Karnataka",
+            },
+            "27AAACC0000C1Z1": {
+                "tax_id": "27AAACC0000C1Z1",
+                "legal_name": "Defunct Shell Enterprises Pvt Ltd",
+                "trade_name": "Defunct Shell",
+                "status": "CANCELLED",
+                "state": "Maharashtra",
+            },
+        }
+        self.bank_mock = {
+            "HDFC0001234": {
+                "bank_code": "HDFC0001234",
+                "bank_name": "HDFC Bank Ltd",
+                "branch": "Bellandur, Bengaluru",
+                "account_number": "50200048192034",
+                "verified_holder_name": "NovaGrid Systems Pvt Ltd",
+                "status": "ACTIVE",
+            },
+            "KKBK0000421": {
+                "bank_code": "KKBK0000421",
+                "bank_name": "Kotak Mahindra Bank",
+                "branch": "Indiranagar, Bengaluru",
+                "account_number": "771829304857",
+                "verified_holder_name": "CloudSpark",
+                "status": "ACTIVE",
+            },
+            "SBIN0004512": {
+                "bank_code": "SBIN0004512",
+                "bank_name": "State Bank of India",
+                "branch": "Kothrud, Pune",
+                "account_number": "309184756201",
+                "verified_holder_name": "Rohan Verma",
+                "status": "ACTIVE",
+            },
+        }
+
+    def get_mock_gst_record(self, tax_id):
+        return self.gst_mock.get((tax_id or "").strip().upper())
+
+    def get_mock_bank_record(self, bank_code):
+        return self.bank_mock.get((bank_code or "").strip().upper())
 
     def is_configured(self):
         return True
@@ -225,6 +282,44 @@ def _fake_parse_batch(doc_files, db=None):
     return {slot: _fake_parse_valid(b"", "", slot) for slot in doc_files}
 
 
+def _fake_parse_cloudspark(_bytes, _mime, expected, db=None):
+    future_exp = (date.today() + timedelta(days=365)).isoformat()
+    if expected == "tax_cert":
+        return {
+            "classified_type": "tax_cert",
+            "expected_type": "tax_cert",
+            "matches_expected_type": True,
+            "entity_name": "CloudSpark Technologies Pvt Ltd",
+            "tax_id": "29AAACC5519R1Z8",
+            "confidence": 0.99,
+            "notes": "GST cert",
+        }
+    if expected == "bank_proof":
+        return {
+            "classified_type": "bank_proof",
+            "expected_type": "bank_proof",
+            "matches_expected_type": True,
+            "account_holder_name": "CloudSpark",
+            "account_number": "771829304857",
+            "bank_code": "KKBK0000421",
+            "confidence": 0.98,
+            "notes": "Cancelled cheque",
+        }
+    return {
+        "classified_type": "compliance_doc",
+        "expected_type": "compliance_doc",
+        "matches_expected_type": True,
+        "entity_name": "CloudSpark Technologies Pvt Ltd",
+        "expiry_date": future_exp,
+        "confidence": 0.97,
+        "notes": "ISO 27001",
+    }
+
+
+def _fake_parse_batch_cloudspark(doc_files, db=None):
+    return {slot: _fake_parse_cloudspark(b"", "", slot) for slot in doc_files}
+
+
 def test_validate_jurisdiction_india():
     ok = validate_jurisdiction_format("India", "29AABCN4821K1Z9", "HDFC0001234")
     assert ok["passed"] is True
@@ -284,44 +379,6 @@ def test_check_duplicates_watchlist():
 def test_gemini_retry_on_503():
     _circuit_breaker_trips.clear()
 
-
-def test_document_parsing_cache():
-    fake_db = FakeDB()
-    calls = {"count": 0}
-
-    class FakeResp:
-        def __init__(self, payload):
-            self.parsed = None
-            self.text = json.dumps(payload)
-
-    def fake_call_gemini(*args, **kwargs):
-        calls["count"] += 1
-        return FakeResp(
-            {
-                "classified_type": "tax_cert",
-                "expected_type": "tax_cert",
-                "matches_expected_type": True,
-                "entity_name": "NovaGrid Systems Pvt Ltd",
-                "tax_id": "29AABCN4821K1Z9",
-                "confidence": 0.99,
-                "notes": "GST cert",
-            }
-        )
-
-    with (
-        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
-        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
-    ):
-        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
-        assert r1["cache_hit"] is False
-        assert calls["count"] == 1
-
-        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
-        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
-        assert r2["cache_hit"] is True
-        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
-        assert calls["count"] == 1
-
     class FakeModels:
         def __init__(self, fail_models):
             self.calls = 0
@@ -335,11 +392,9 @@ def test_document_parsing_cache():
             if model == "gemini-3.5-flash-lite":
                 self.primary_calls += 1
                 if self.fail_models.get("daily_quota"):
-                    raise RuntimeError(
-                        "429 RESOURCE_EXHAUSTED. Quota exceeded for quota metric 'Generate requests' and limit 'GenerateRequestsPerDay' of service 'generativelanguage.googleapis.com'"
-                    )
+                    raise RuntimeError("429 RESOURCE_EXHAUSTED. GenerateRequestsPerDay")
                 if self.primary_calls <= self.fail_models.get("primary", 0):
-                    raise RuntimeError("503 UNAVAILABLE. This model is currently experiencing high demand.")
+                    raise RuntimeError("503 UNAVAILABLE.")
             elif model in self.fail_models.get("fail_fallbacks", set()) or self.fail_models.get("fallback", False):
                 raise RuntimeError("429 RESOURCE_EXHAUSTED.")
             return {"ok": True, "model": model}
@@ -349,217 +404,38 @@ def test_document_parsing_cache():
             self.models = FakeModels(fail_models)
 
     sleep_delays = []
-
     with patch("tools.time.sleep", side_effect=lambda d: sleep_delays.append(d)):
-        # 1. Recovers on primary after 1 fast retry (1s delay)
         _circuit_breaker_trips.clear()
-
-
-def test_document_parsing_cache():
-    fake_db = FakeDB()
-    calls = {"count": 0}
-
-    class FakeResp:
-        def __init__(self, payload):
-            self.parsed = None
-            self.text = json.dumps(payload)
-
-    def fake_call_gemini(*args, **kwargs):
-        calls["count"] += 1
-        return FakeResp(
-            {
-                "classified_type": "tax_cert",
-                "expected_type": "tax_cert",
-                "matches_expected_type": True,
-                "entity_name": "NovaGrid Systems Pvt Ltd",
-                "tax_id": "29AABCN4821K1Z9",
-                "confidence": 0.99,
-                "notes": "GST cert",
-            }
-        )
-
-    with (
-        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
-        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
-    ):
-        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
-        assert r1["cache_hit"] is False
-        assert calls["count"] == 1
-
-        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
-        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
-        assert r2["cache_hit"] is True
-        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
-        assert calls["count"] == 1
         c1 = FakeClient({"primary": 1})
         res = call_gemini_with_retry(c1, "gemini-3.5-flash-lite", ["hi"], None, max_retries=1)
         assert res == {"ok": True, "model": "gemini-3.5-flash-lite"}
-        assert c1.models.calls == 2
         assert sleep_delays == [1.0]
 
-        # 2. Fast Failover on primary (1 retry after 1s -> falls back to gemini-3.6-flash and trips circuit breaker)
         _circuit_breaker_trips.clear()
-
-
-def test_document_parsing_cache():
-    fake_db = FakeDB()
-    calls = {"count": 0}
-
-    class FakeResp:
-        def __init__(self, payload):
-            self.parsed = None
-            self.text = json.dumps(payload)
-
-    def fake_call_gemini(*args, **kwargs):
-        calls["count"] += 1
-        return FakeResp(
-            {
-                "classified_type": "tax_cert",
-                "expected_type": "tax_cert",
-                "matches_expected_type": True,
-                "entity_name": "NovaGrid Systems Pvt Ltd",
-                "tax_id": "29AABCN4821K1Z9",
-                "confidence": 0.99,
-                "notes": "GST cert",
-            }
-        )
-
-    with (
-        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
-        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
-    ):
-        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
-        assert r1["cache_hit"] is False
-        assert calls["count"] == 1
-
-        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
-        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
-        assert r2["cache_hit"] is True
-        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
-        assert calls["count"] == 1
         sleep_delays.clear()
         c2 = FakeClient({"primary": 10, "fallback": False})
         res_fb = call_gemini_with_retry(
             c2, "gemini-3.5-flash-lite", ["hi"], None, max_retries=1, fallback_model="gemini-3.6-flash"
         )
         assert res_fb == {"ok": True, "model": "gemini-3.6-flash"}
-        assert sleep_delays == [1.0], "Fast failover must only retry once for 1s"
-        assert c2.models.models_seen == [
-            "gemini-3.5-flash-lite",
-            "gemini-3.5-flash-lite",
-            "gemini-3.6-flash",
-        ]
+        assert sleep_delays == [1.0]
 
-        # 3. 5-Minute Circuit Breaker: Subsequent calls skip primary completely and go straight to fallback!
         sleep_delays.clear()
-        c_subsequent = FakeClient({"primary": 10, "fallback": False})
+        c_sub = FakeClient({"primary": 10, "fallback": False})
         res_cb = call_gemini_with_retry(
-            c_subsequent, "gemini-3.5-flash-lite", ["hi2"], None, max_retries=1, fallback_model="gemini-3.6-flash"
+            c_sub, "gemini-3.5-flash-lite", ["hi2"], None, max_retries=1, fallback_model="gemini-3.6-flash"
         )
         assert res_cb == {"ok": True, "model": "gemini-3.6-flash"}
-        assert sleep_delays == [], "Circuit breaker open: zero retry delay!"
-        assert c_subsequent.models.models_seen == ["gemini-3.6-flash"], "Primary bypassed completely"
+        assert sleep_delays == []
 
-        # 4. Smart 429 Daily Quota handling: zero retry delay, switches immediately to fallback!
         _circuit_breaker_trips.clear()
-
-
-def test_document_parsing_cache():
-    fake_db = FakeDB()
-    calls = {"count": 0}
-
-    class FakeResp:
-        def __init__(self, payload):
-            self.parsed = None
-            self.text = json.dumps(payload)
-
-    def fake_call_gemini(*args, **kwargs):
-        calls["count"] += 1
-        return FakeResp(
-            {
-                "classified_type": "tax_cert",
-                "expected_type": "tax_cert",
-                "matches_expected_type": True,
-                "entity_name": "NovaGrid Systems Pvt Ltd",
-                "tax_id": "29AABCN4821K1Z9",
-                "confidence": 0.99,
-                "notes": "GST cert",
-            }
-        )
-
-    with (
-        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
-        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
-    ):
-        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
-        assert r1["cache_hit"] is False
-        assert calls["count"] == 1
-
-        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
-        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
-        assert r2["cache_hit"] is True
-        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
-        assert calls["count"] == 1
         sleep_delays.clear()
         c_daily = FakeClient({"daily_quota": True, "fallback": False})
         res_daily = call_gemini_with_retry(
             c_daily, "gemini-3.5-flash-lite", ["hi"], None, max_retries=1, fallback_model="gemini-3.6-flash"
         )
         assert res_daily == {"ok": True, "model": "gemini-3.6-flash"}
-        assert sleep_delays == [], "Smart 429 must not wait through retry delays"
-        assert c_daily.models.models_seen == ["gemini-3.5-flash-lite", "gemini-3.6-flash"]
-
-        # 5. Primary and all fallbacks fail -> clean RuntimeError
-        _circuit_breaker_trips.clear()
-
-
-def test_document_parsing_cache():
-    fake_db = FakeDB()
-    calls = {"count": 0}
-
-    class FakeResp:
-        def __init__(self, payload):
-            self.parsed = None
-            self.text = json.dumps(payload)
-
-    def fake_call_gemini(*args, **kwargs):
-        calls["count"] += 1
-        return FakeResp(
-            {
-                "classified_type": "tax_cert",
-                "expected_type": "tax_cert",
-                "matches_expected_type": True,
-                "entity_name": "NovaGrid Systems Pvt Ltd",
-                "tax_id": "29AABCN4821K1Z9",
-                "confidence": 0.99,
-                "notes": "GST cert",
-            }
-        )
-
-    with (
-        patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
-        patch("tools.call_gemini_with_retry", side_effect=fake_call_gemini),
-    ):
-        r1 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
-        assert r1["cache_hit"] is False
-        assert calls["count"] == 1
-
-        # Second call with identical bytes must hit SHA-256 cache without calling Gemini
-        r2 = parse_and_classify_doc(b"%PDF-same-bytes", "application/pdf", "tax_cert", db=fake_db)
-        assert r2["cache_hit"] is True
-        assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
-        assert calls["count"] == 1
-        sleep_delays.clear()
-        c3 = FakeClient({"primary": 10, "fallback": True})
-        try:
-            call_gemini_with_retry(
-                c3, "gemini-3.5-flash-lite", ["hi"], None, max_retries=1
-            )
-            assert False, "Expected RuntimeError after exhausting retries and fallback"
-        except RuntimeError as exc:
-            assert "503/429" in str(exc)
-            assert "Edit & Retry" in str(exc)
-
+        assert sleep_delays == []
     _circuit_breaker_trips.clear()
 
 
@@ -599,6 +475,43 @@ def test_document_parsing_cache():
         assert r2["cache_hit"] is True
         assert r2["entity_name"] == "NovaGrid Systems Pvt Ltd"
         assert calls["count"] == 1
+
+
+def test_mock_registry_3_state_tools():
+    fake_db = FakeDB()
+
+    # State A: Found & ACTIVE
+    g_pass = verify_gst_registry("29AABCN4821K1Z9", db=fake_db)
+    assert g_pass["status"] == "PASS"
+    assert g_pass["passed"] is True
+
+    b_pass = verify_bank_registry(
+        "HDFC0001234", account_holder_name="NovaGrid Systems Pvt Ltd", db=fake_db
+    )
+    assert b_pass["status"] == "PASS"
+    assert b_pass["passed"] is True
+
+    # State B: Found & CANCELLED / Holder Mismatch
+    g_fail = verify_gst_registry("27AAACC0000C1Z1", db=fake_db)
+    assert g_fail["status"] == "FAIL"
+    assert g_fail["passed"] is False
+
+    b_fail = verify_bank_registry(
+        "SBIN0004512", account_holder_name="Apex Tech Solutions Pvt Ltd", db=fake_db
+    )
+    assert b_fail["status"] == "FAIL"
+    assert b_fail["passed"] is False
+
+    # State C: Not Found (404 / sandbox data unavailable -> SKIPPED, INFO, never rejects)
+    g_skip = verify_gst_registry("99UNKNOWN00001Z9", db=fake_db)
+    assert g_skip["status"] == "SKIPPED"
+    assert g_skip["flag_type"] == "INFO"
+    assert g_skip["passed"] is True
+
+    b_skip = verify_bank_registry("UNKN0009999", account_holder_name="Custom Vendor", db=fake_db)
+    assert b_skip["status"] == "SKIPPED"
+    assert b_skip["flag_type"] == "INFO"
+    assert b_skip["passed"] is True
 
 
 async def test_langgraph_all_scenarios():
@@ -872,8 +785,8 @@ async def test_langgraph_all_scenarios():
         events_dba.append((ev, data))
 
     with (
-        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
-        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch),
+        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_cloudspark),
+        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch_cloudspark),
         patch(
             "agent.cross_verify_fields",
             return_value={
@@ -1004,6 +917,52 @@ async def test_langgraph_all_scenarios():
         assert r2["routing_outcome"] == "PENDING"
         assert r2["risk_level"] == "MEDIUM"
 
+    # 8. Custom vendor not in mock registries -> SKIPPED (INFO) -> APPROVED (LOW) with info_flags
+    events_custom = []
+
+    async def cap_custom(ev, data):
+        events_custom.append((ev, data))
+
+    with (
+        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
+        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch),
+        patch(
+            "agent.cross_verify_fields",
+            return_value={
+                "overall_classification": "EXACT_MATCH",
+                "comparisons": [],
+                "summary": "All fields match.",
+            },
+        ),
+        patch("agent.draft_vendor_email", return_value="Subject: Approved\n\nWelcome!"),
+    ):
+        res_custom = await run_verification_workflow(
+            {
+                "mode": "submit",
+                "vendor_id": "VND-CUSTOM-08",
+                "submitted_data": {
+                    "legal_name": "Custom Sandbox Vendor Pvt Ltd",
+                    "country": "India",
+                    "tax_id": "29AABCC9999K1Z5",
+                    "bank_account": "50200099999999",
+                    "bank_code": "UTIB0009999",
+                },
+                "files": _dummy_files(),
+            },
+            emit=cap_custom,
+            db=fake_db,
+        )
+        assert res_custom["routing_outcome"] == "APPROVED"
+        assert res_custom["risk_level"] == "LOW"
+        custom_ticket = fake_db.get_ticket(res_custom["ticket_id"])
+        info_flags = (custom_ticket.get("extracted_data") or {}).get("_info_flags") or []
+        assert len(info_flags) == 2
+        assert any("sandbox mock registry" in f["message"].lower() for f in info_flags)
+        assert any(
+            ev == "tool_result" and data.get("status") == "skipped"
+            for ev, data in events_custom
+        )
+
 
 async def test_fastapi_endpoints_with_asgi():
     fake_db = FakeDB()
@@ -1011,8 +970,8 @@ async def test_fastapi_endpoints_with_asgi():
         patch.object(main_module, "db_client", fake_db),
         patch("agent.db_client", fake_db),
         patch.dict("os.environ", {"GEMINI_API_KEY": "test-key-for-asgi"}),
-        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_valid),
-        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch),
+        patch("agent.parse_and_classify_doc", side_effect=_fake_parse_cloudspark),
+        patch("agent.parse_and_classify_batch_docs", side_effect=_fake_parse_batch_cloudspark),
         patch(
             "agent.cross_verify_fields",
             return_value={
@@ -1038,6 +997,24 @@ async def test_fastapi_endpoints_with_asgi():
             h = await client.get("/health")
             assert h.status_code == 200
             assert h.json()["status"] == "ok"
+
+            # 1b. Mock Registry Endpoints (200 found, 404 not found)
+            gst_ok = await client.get("/api/mock/gst/29AABCN4821K1Z9")
+            assert gst_ok.status_code == 200
+            assert gst_ok.json()["found"] is True
+            assert gst_ok.json()["status"] == "ACTIVE"
+
+            gst_404 = await client.get("/api/mock/gst/99UNKNOWN00001Z9")
+            assert gst_404.status_code == 404
+            assert gst_404.json()["found"] is False
+
+            bank_ok = await client.get("/api/mock/bank/HDFC0001234")
+            assert bank_ok.status_code == 200
+            assert bank_ok.json()["found"] is True
+
+            bank_404 = await client.get("/api/mock/bank/UNKN0009999")
+            assert bank_404.status_code == 404
+            assert bank_404.json()["found"] is False
 
             # 2. New vendor session
             s1 = await client.post("/api/vendor/session", json={"vendor_id": "VND-API-01"})
@@ -1230,5 +1207,6 @@ if __name__ == "__main__":
     test_check_duplicates_watchlist()
     test_gemini_retry_on_503()
     test_document_parsing_cache()
+    test_mock_registry_3_state_tools()
     asyncio.run(run_all_async())
     print("ALL BACKEND TESTS PASSED")

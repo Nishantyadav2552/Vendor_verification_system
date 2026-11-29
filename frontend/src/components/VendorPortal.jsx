@@ -37,6 +37,8 @@ const INITIAL_STEPS = [
   { id: 'parse_compliance_doc', label: 'parse_compliance_doc', group: 'multimodal' },
   { id: 'validate_jurisdiction_format', label: 'validate_jurisdiction_format', group: 'deterministic' },
   { id: 'check_document_expiry', label: 'check_document_expiry', group: 'deterministic' },
+  { id: 'verify_gst_registry', label: 'verify_gst_registry', group: 'registry' },
+  { id: 'verify_bank_registry', label: 'verify_bank_registry', group: 'registry' },
   { id: 'check_duplicates_watchlist', label: 'check_duplicates_watchlist', group: 'deterministic' },
   { id: 'cross_verify_fields', label: 'cross_verify_fields', group: 'judgment' },
 ]
@@ -271,7 +273,8 @@ export default function VendorPortal() {
 
   const completedStepsCount = useMemo(
     () =>
-      Object.values(tracker).filter((t) => ['pass', 'warn', 'flag'].includes(t.status)).length,
+      Object.values(tracker).filter((t) => ['pass', 'warn', 'flag', 'skipped'].includes(t.status))
+        .length,
     [tracker]
   )
 
@@ -1173,6 +1176,19 @@ export default function VendorPortal() {
 
                     <p className="text-xs text-[#111827] leading-relaxed">{tc.summary}</p>
 
+                    {Array.isArray(tc.info_flags) && tc.info_flags.length > 0 && (
+                      <div className="rounded-md border border-slate-200 bg-slate-100/80 p-2.5 space-y-1">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                          Decision &amp; Registry Notes (Info)
+                        </p>
+                        {tc.info_flags.map((inf, idx) => (
+                          <div key={idx} className="text-xs text-slate-700">
+                            <span className="font-semibold">{inf.title}:</span> {inf.message}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     {Array.isArray(tc.failed_checks) && tc.failed_checks.length > 0 && (
                       <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5 space-y-1">
                         <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
@@ -1553,6 +1569,17 @@ export default function VendorPortal() {
                     statusBadge = (
                       <span className="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-xs font-medium text-amber-700">
                         SOFT FLAG
+                      </span>
+                    )
+                  } else if (st === 'skipped') {
+                    nodeDot = (
+                      <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-slate-300 bg-slate-100">
+                        <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                      </span>
+                    )
+                    statusBadge = (
+                      <span className="rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-medium text-slate-600">
+                        Skipped · Info
                       </span>
                     )
                   } else if (st === 'flag') {

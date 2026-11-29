@@ -490,3 +490,29 @@ async def preview_ticket_document(ticket_id: str, doc_slot: str) -> Response:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to load document: {exc}") from exc
+
+
+@app.get("/api/mock/gst/{tax_id}")
+async def mock_gst_registry_lookup(tax_id: str) -> JSONResponse:
+    try:
+        record = db_client.get_mock_gst_record(tax_id)
+        if not record:
+            return JSONResponse(status_code=404, content={"found": False})
+        return JSONResponse(status_code=200, content={"found": True, **record})
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Mock GST lookup failed: {exc}") from exc
+
+
+@app.get("/api/mock/bank/{bank_code}")
+async def mock_bank_registry_lookup(bank_code: str) -> JSONResponse:
+    try:
+        record = db_client.get_mock_bank_record(bank_code)
+        if not record:
+            return JSONResponse(status_code=404, content={"found": False})
+        return JSONResponse(status_code=200, content={"found": True, **record})
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Mock Bank lookup failed: {exc}") from exc

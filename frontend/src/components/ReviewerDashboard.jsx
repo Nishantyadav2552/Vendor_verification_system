@@ -444,10 +444,24 @@ export default function ReviewerDashboard() {
 
           {inspectorTab === 'trace' && (
             <div className="space-y-3">
+              {Array.isArray(t.extracted_data?._info_flags) &&
+                t.extracted_data._info_flags.length > 0 && (
+                  <div className="rounded-md border border-slate-200 bg-slate-100/80 p-3 space-y-1">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                      Informational Flags
+                    </p>
+                    {t.extracted_data._info_flags.map((inf, idx) => (
+                      <div key={idx} className="text-xs text-slate-700">
+                        <span className="font-semibold">{inf.title}:</span> {inf.message}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
               {t.agent_reasoning && (
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280] mb-1.5">
-                    Evaluation Summary
+                    Decision &amp; Reasoning
                   </p>
                   <pre className="whitespace-pre-wrap rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3 font-sans text-xs text-[#111827] leading-relaxed">
                     {t.agent_reasoning}
@@ -469,11 +483,18 @@ export default function ReviewerDashboard() {
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-[#111827]">
-                          {log.actor}.{log.action}
-                          {log.details?.tool ? `(${log.details.tool})` : ''}
-                        </span>
-                        <span className="font-mono text-xs tabular-nums text-[#6B7280]">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono text-xs font-semibold text-[#111827] truncate">
+                            {log.actor}.{log.action}
+                            {log.details?.tool ? `(${log.details.tool})` : ''}
+                          </span>
+                          {log.details?.status === 'skipped' && (
+                            <span className="rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-medium text-slate-600 shrink-0">
+                              Skipped · Info
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-xs tabular-nums text-[#6B7280] shrink-0">
                           {formatDate(log.created_at)}
                         </span>
                       </div>

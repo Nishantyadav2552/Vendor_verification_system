@@ -414,6 +414,133 @@ def check_duplicates_watchlist(
     }
 
 
+SANDBOX_SKIP_MSG = (
+    "Data not available in sandbox mock registry — external check skipped. "
+    "Decision based on format and document verification."
+)
+
+
+def verify_gst_registry(
+    tax_id: str,
+    db: Optional[DatabaseClient] = None,
+) -> dict[str, Any]:
+    """
+    Query gst_registry_mock with strict 3-state handling:
+    - PASS: record exists and status is ACTIVE
+    - FAIL: record exists and status is CANCELLED / SUSPENDED
+    - SKIPPED: 404 / not in mock registry (graceful INFO fallback, never rejects)
+    """
+    client = db or db_client
+    record = client.get_mock_gst_record(tax_id)
+    if not record:
+        return {
+            "status": "SKIPPED",
+            "passed": True,
+            "flag_type": "INFO",
+            "record": None,
+            "message": SANDBOX_SKIP_MSG,
+        }
+
+    reg_status = str(record.get("status") or "").upper()
+    if reg_status != "ACTIVE":
+        return {
+            "status": "FAIL",
+            "passed": False,
+            "flag_type": "ERROR",
+            "record": record,
+            "message": (
+                f"GST Registry check failed: GSTIN {record.get('tax_id')} "
+                f"({record.get('legal_name')}) has status '{reg_status}'."
+            ),
+        }
+
+    return {
+        "status": "PASS",
+        "passed": True,
+        "flag_type": "NONE",
+        "record": record,
+        "message": (
+            f"GST Registry verified ACTIVE: {record.get('legal_name')} "
+            f"({record.get('state')})."
+        ),
+    }
+
+
+def _names_align(submitted_name: Optional[str], registry_name: Optional[str]) -> bool:
+    a = re.sub(r"[^a-z0-9 ]+", " ", (submitted_name or "").lower()).strip()
+    b = re.sub(r"[^a-z0-9 ]+", " ", (registry_name or "").lower()).strip()
+    if not a or not b:
+        return True
+    if a == b or a in b or b in a:
+        return True
+    # Check meaningful token overlap (ignoring common corporate suffixes)
+    stop = {"pvt", "ltd", "private", "limited", "inc", "llc", "corp", "solutions", "technologies"}
+    tokens_a = {t for t in a.split() if t not in stop}
+    tokens_b = {t for t in b.split() if t not in stop}
+    return bool(tokens_a and tokens_b and tokens_a.intersection(tokens_b))
+
+
+def verify_bank_registry(
+    bank_code: str,
+    bank_name: Optional[str] = None,
+    account_holder_name: Optional[str] = None,
+    db: Optional[DatabaseClient] = None,
+) -> dict[str, Any]:
+    """
+    Query bank_registry_mock with strict 3-state handling:
+    - PASS: record exists, status is ACTIVE, and holder/bank details align
+    - FAIL: record exists, status is FROZEN, or verified_holder_name conflicts
+    - SKIPPED: 404 / not in mock registry (graceful INFO fallback, never rejects)
+    """
+    client = db or db_client
+    record = client.get_mock_bank_record(bank_code)
+    if not record:
+        return {
+            "status": "SKIPPED",
+            "passed": True,
+            "flag_type": "INFO",
+            "record": None,
+            "message": SANDBOX_SKIP_MSG,
+        }
+
+    reg_status = str(record.get("status") or "").upper()
+    if reg_status != "ACTIVE":
+        return {
+            "status": "FAIL",
+            "passed": False,
+            "flag_type": "ERROR",
+            "record": record,
+            "message": (
+                f"Bank Registry check failed: {record.get('bank_code')} "
+                f"({record.get('bank_name')}) has status '{reg_status}'."
+            ),
+        }
+
+    verified_holder = record.get("verified_holder_name")
+    if verified_holder and account_holder_name and not _names_align(account_holder_name, verified_holder):
+        return {
+            "status": "FAIL",
+            "passed": False,
+            "flag_type": "ERROR",
+            "record": record,
+            "message": (
+                f"Bank Registry holder mismatch: registry lists '{verified_holder}' "
+                f"for {record.get('bank_code')}, which conflicts with '{account_holder_name}'."
+            ),
+        }
+
+    return {
+        "status": "PASS",
+        "passed": True,
+        "flag_type": "NONE",
+        "record": record,
+        "message": (
+            f"Bank Registry verified ACTIVE: {record.get('bank_name')} — "
+            f"{record.get('branch')}."
+        ),
+    }
+
+
 # ---------------------------------------------------------------------------
 # B. AI / Multimodal Tools (gemini-4-hydrogen via google-genai)
 # ---------------------------------------------------------------------------

@@ -110,7 +110,46 @@ CREATE TABLE IF NOT EXISTS public.parsed_documents_cache (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 6. Storage bucket: vendor-docs
+-- 6. Mock Registry Tables (External KYC Sandbox Adapters)
+CREATE TABLE IF NOT EXISTS public.gst_registry_mock (
+    tax_id TEXT PRIMARY KEY,
+    legal_name TEXT NOT NULL,
+    trade_name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'CANCELLED', 'SUSPENDED')),
+    state TEXT NOT NULL
+);
+
+INSERT INTO public.gst_registry_mock (tax_id, legal_name, trade_name, status, state) VALUES
+    ('29AABCN4821K1Z9', 'NovaGrid Systems Pvt Ltd', 'NovaGrid Systems Pvt Ltd', 'ACTIVE', 'Karnataka'),
+    ('29AAACC5519R1Z8', 'CloudSpark Technologies Pvt Ltd', 'CloudSpark', 'ACTIVE', 'Karnataka'),
+    ('27AAACC0000C1Z1', 'Defunct Shell Enterprises Pvt Ltd', 'Defunct Shell', 'CANCELLED', 'Maharashtra')
+ON CONFLICT (tax_id) DO UPDATE SET
+    legal_name = EXCLUDED.legal_name,
+    trade_name = EXCLUDED.trade_name,
+    status = EXCLUDED.status,
+    state = EXCLUDED.state;
+
+CREATE TABLE IF NOT EXISTS public.bank_registry_mock (
+    bank_code TEXT PRIMARY KEY,
+    bank_name TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    account_number TEXT,
+    verified_holder_name TEXT,
+    status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'FROZEN'))
+);
+
+INSERT INTO public.bank_registry_mock (bank_code, bank_name, branch, account_number, verified_holder_name, status) VALUES
+    ('HDFC0001234', 'HDFC Bank Ltd', 'Bellandur, Bengaluru', '50200048192034', 'NovaGrid Systems Pvt Ltd', 'ACTIVE'),
+    ('KKBK0000421', 'Kotak Mahindra Bank', 'Indiranagar, Bengaluru', '771829304857', 'CloudSpark', 'ACTIVE'),
+    ('SBIN0004512', 'State Bank of India', 'Kothrud, Pune', '309184756201', 'Rohan Verma', 'ACTIVE')
+ON CONFLICT (bank_code) DO UPDATE SET
+    bank_name = EXCLUDED.bank_name,
+    branch = EXCLUDED.branch,
+    account_number = EXCLUDED.account_number,
+    verified_holder_name = EXCLUDED.verified_holder_name,
+    status = EXCLUDED.status;
+
+-- 7. Storage bucket: vendor-docs
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('vendor-docs', 'vendor-docs', false)
 ON CONFLICT (id) DO NOTHING;

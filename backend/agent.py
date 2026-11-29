@@ -20,6 +20,8 @@ from tools import (
     parse_and_classify_batch_docs,
     parse_and_classify_doc,
     validate_jurisdiction_format,
+    verify_bank_registry,
+    verify_gst_registry,
 )
 
 EventSink = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -30,6 +32,8 @@ TOOL_LABELS = {
     "parse_compliance_doc": "Parse & Classify Compliance Document",
     "validate_jurisdiction_format": "Jurisdiction Format Validation",
     "check_document_expiry": "Compliance Expiry Check",
+    "verify_gst_registry": "GST Registry Lookup",
+    "verify_bank_registry": "Bank / IFSC Registry Lookup",
     "check_duplicates_watchlist": "Sanctions Watchlist & Duplicate Check",
     "cross_verify_fields": "AI Cross-Document Verification",
 }
@@ -153,7 +157,49 @@ def _collect_failed_checks(state: OnboardingState) -> list[dict[str, Any]]:
                 }
             )
 
+    gst_reg = tr.get("verify_gst_registry")
+    if gst_reg and gst_reg.get("status") == "FAIL":
+        failed.append(
+            {
+                "check": "verify_gst_registry",
+                "title": "GST Registry Status Conflict",
+                "severity": "hard_fraud",
+                "detail": gst_reg.get("message", "GST registry check failed."),
+            }
+        )
+
+    bank_reg = tr.get("verify_bank_registry")
+    if bank_reg and bank_reg.get("status") == "FAIL":
+        failed.append(
+            {
+                "check": "verify_bank_registry",
+                "title": "Bank / IFSC Registry Conflict",
+                "severity": "hard_fraud",
+                "detail": bank_reg.get("message", "Bank registry check failed."),
+            }
+        )
+
     return failed
+
+
+def _collect_info_flags(state: OnboardingState) -> list[dict[str, Any]]:
+    tr = state.get("tool_results") or {}
+    flags: list[dict[str, Any]] = []
+    for tool_id, label in [
+        ("verify_gst_registry", "GST Registry Lookup"),
+        ("verify_bank_registry", "Bank / IFSC Registry Lookup"),
+    ]:
+        res = tr.get(tool_id)
+        if res and res.get("status") == "SKIPPED":
+            flags.append(
+                {
+                    "tool": tool_id,
+                    "title": label,
+                    "flag_type": res.get("flag_type", "INFO"),
+                    "message": res.get("message", ""),
+                }
+            )
+    return flags
 
 
 def _build_fix_widget(
@@ -261,6 +307,12 @@ def _build_agent_reasoning(
     wl = tr.get("check_duplicates_watchlist")
     if wl:
         lines.append(f"- Watchlist & Duplicates: {'PASS' if wl.get('passed') else 'FLAGGED'} — {wl.get('message')}")
+    gst_reg = tr.get("verify_gst_registry")
+    if gst_reg:
+        lines.append(f"- GST Registry: {gst_reg.get('status')} — {gst_reg.get('message')}")
+    bank_reg = tr.get("verify_bank_registry")
+    if bank_reg:
+        lines.append(f"- Bank Registry: {bank_reg.get('status')} — {bank_reg.get('message')}")
     cv = tr.get("cross_verify_fields")
     if cv:
         lines.append(
@@ -272,6 +324,11 @@ def _build_agent_reasoning(
         )
     if state.get("skip_requested"):
         lines.append("- Vendor clicked 'I don't have this right now'; routed for manual compliance follow-up.")
+    info_flags = _collect_info_flags(state)
+    if info_flags:
+        lines.append("Informational Flags:")
+        for inf in info_flags:
+            lines.append(f"  • [INFO] {inf['title']}: {inf['message']}")
     if failed_checks:
         lines.append("Flagged Items:")
         for fc in failed_checks:
@@ -363,6 +420,8 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 "parse_compliance_doc",
                 "validate_jurisdiction_format",
                 "check_document_expiry",
+                "verify_gst_registry",
+                "verify_bank_registry",
                 "check_duplicates_watchlist",
                 "cross_verify_fields",
             ]
@@ -423,6 +482,8 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 affected_tools.extend(
                     [
                         "validate_jurisdiction_format",
+                        "verify_gst_registry",
+                        "verify_bank_registry",
                         "check_duplicates_watchlist",
                         "cross_verify_fields",
                     ]
@@ -457,7 +518,12 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                         affected_tools.append("check_document_expiry")
                     else:
                         affected_tools.extend(
-                            ["validate_jurisdiction_format", "check_duplicates_watchlist"]
+                            [
+                                "validate_jurisdiction_format",
+                                "verify_gst_registry",
+                                "verify_bank_registry",
+                                "check_duplicates_watchlist",
+                            ]
                         )
                     if "cross_verify_fields" not in affected_tools:
                         affected_tools.append("cross_verify_fields")
@@ -469,6 +535,8 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 "parse_compliance_doc",
                 "validate_jurisdiction_format",
                 "check_document_expiry",
+                "verify_gst_registry",
+                "verify_bank_registry",
                 "check_duplicates_watchlist",
                 "cross_verify_fields",
             ]
@@ -732,7 +800,44 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 lambda r: ("pass" if r.get("passed") else "flag", r.get("message", "")),
             )
 
-        # 6: Deterministic watchlist & duplicate check
+        # 6a: Mock GST Registry Lookup (3-state: PASS | FAIL | SKIPPED)
+        if "verify_gst_registry" in affected:
+            tax_doc = extracted_data.get("tax_cert") or {}
+            effective_tax = submitted_data.get("tax_id") or tax_doc.get("tax_id") or ""
+            await _run_and_emit(
+                "verify_gst_registry",
+                lambda et=effective_tax: verify_gst_registry(et, db=db),
+                lambda r: (
+                    "pass"
+                    if r.get("status") == "PASS"
+                    else ("skipped" if r.get("status") == "SKIPPED" else "flag"),
+                    r.get("message", ""),
+                ),
+            )
+
+        # 6b: Mock Bank / IFSC Registry Lookup (3-state: PASS | FAIL | SKIPPED)
+        if "verify_bank_registry" in affected:
+            bank_doc = extracted_data.get("bank_proof") or {}
+            effective_bank_code = submitted_data.get("bank_code") or bank_doc.get("bank_code") or ""
+            effective_holder = (
+                bank_doc.get("account_holder_name") or submitted_data.get("legal_name") or ""
+            )
+            await _run_and_emit(
+                "verify_bank_registry",
+                lambda bc=effective_bank_code, ah=effective_holder: verify_bank_registry(
+                    bank_code=bc,
+                    account_holder_name=ah,
+                    db=db,
+                ),
+                lambda r: (
+                    "pass"
+                    if r.get("status") == "PASS"
+                    else ("skipped" if r.get("status") == "SKIPPED" else "flag"),
+                    r.get("message", ""),
+                ),
+            )
+
+        # 7: Deterministic watchlist & duplicate check
         if "check_duplicates_watchlist" in affected:
             tax_doc = extracted_data.get("tax_cert") or {}
             bank_doc = extracted_data.get("bank_proof") or {}
@@ -810,9 +915,12 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         wl = tr.get("check_duplicates_watchlist") or {}
         cv = tr.get("cross_verify_fields") or {}
         cv_class = cv.get("overall_classification", "EXACT_MATCH")
+        has_hard_registry_fail = any(
+            fc.get("severity") == "hard_fraud" for fc in failed
+        )
 
         # Hard fraud / credibility signal -> NO clarification loop
-        if wl.get("flagged", False) or cv_class == "HARD_CONFLICT":
+        if wl.get("flagged", False) or cv_class == "HARD_CONFLICT" or has_hard_registry_fail:
             return "reject_hard_fraud"
 
         # All checks pass
@@ -929,6 +1037,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         extracted_data = state.get("extracted_data") or {}
         tool_results = state.get("tool_results") or {}
         failed = _collect_failed_checks(state)
+        info_flags = _collect_info_flags(state)
         rnd = int(state.get("clarification_round") or 0)
 
         vendor_name = submitted_data.get("legal_name") or state["vendor_id"]
@@ -939,7 +1048,11 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             failed,
         )
         reasoning = _build_agent_reasoning(state, failed, final_status, risk_level)
-        persisted_extracted = {**extracted_data, "_tool_results": tool_results}
+        persisted_extracted = {
+            **extracted_data,
+            "_tool_results": tool_results,
+            "_info_flags": info_flags,
+        }
 
         if ticket_id:
             final_ticket = db.update_ticket(
@@ -1013,6 +1126,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 "summary": summary_msg,
                 "vendor_email_draft": email_draft,
                 "failed_checks": failed,
+                "info_flags": info_flags,
             },
         )
 
@@ -1022,6 +1136,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 "ticket": final_ticket,
                 "summary": summary_msg,
                 "failed_checks": failed,
+                "info_flags": info_flags,
             },
         )
 

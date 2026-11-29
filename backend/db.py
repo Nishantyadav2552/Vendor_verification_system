@@ -292,6 +292,40 @@ class DatabaseClient:
         except Exception:
             pass
 
+    def get_mock_gst_record(self, tax_id: str) -> Optional[dict[str, Any]]:
+        try:
+            client = self._get_client()
+            clean_tax = (tax_id or "").strip().upper()
+            if not clean_tax:
+                return None
+            res = (
+                client.table("gst_registry_mock")
+                .select("*")
+                .eq("tax_id", clean_tax)
+                .limit(1)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception:
+            return None
+
+    def get_mock_bank_record(self, bank_code: str) -> Optional[dict[str, Any]]:
+        try:
+            client = self._get_client()
+            clean_code = (bank_code or "").strip().upper()
+            if not clean_code:
+                return None
+            res = (
+                client.table("bank_registry_mock")
+                .select("*")
+                .eq("bank_code", clean_code)
+                .limit(1)
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        except Exception:
+            return None
+
     def query_duplicate_tickets(
         self,
         tax_id: str,
