@@ -29,6 +29,7 @@ import {
 import { askTicketQuestion, getTicketDocumentUrl, startVendorSession, streamMultipartSSE } from '../api'
 import { DEMO_SCENARIOS } from '../demoScenarios'
 import DocumentPreviewModal from './DocumentPreviewModal'
+import DocumentScanCard from './DocumentScanCard'
 import { RiskBadge, StatusBadge } from './StatusBadges'
 import { downloadTicketDataUrl, generateTicketImageDataUrl } from '../utils/ticketImage'
 
@@ -273,6 +274,35 @@ function parseReasoningLines(rawText) {
         .trim()
     )
     .filter(Boolean)
+}
+
+function updateLatestScanCard(history, updater) {
+  const idx = [...history].reverse().findIndex((m) => m.message_type === 'scan_card')
+  if (idx === -1) return history
+  const realIdx = history.length - 1 - idx
+  const target = history[realIdx]
+  const nextSlots = updater(target.content?.slots || {})
+  const copy = [...history]
+  copy[realIdx] = {
+    ...target,
+    content: {
+      ...(target.content || {}),
+      slots: nextSlots,
+    },
+  }
+  return copy
+}
+
+function finalizeScanCardSlots(history, fallbackStatus = 'verified', fallbackNote = 'Parsed') {
+  return updateLatestScanCard(history, (slots) => {
+    const next = { ...slots }
+    for (const k of Object.keys(next)) {
+      if (next[k]?.status === 'scanning') {
+        next[k] = { ...next[k], status: fallbackStatus, note: fallbackNote }
+      }
+    }
+    return next
+  })
 }
 
 function FileDropSlot({ slotKey, title, subtitle, file, disabled, onFileSelect, onClear, onPreview }) {
@@ -743,6 +773,59 @@ export default function VendorPortal() {
       if (data.tool?.startsWith('parse_') && data.data) {
         const slot = data.tool.replace('parse_', '')
         setExtractedData((prev) => ({ ...prev, [slot]: data.data }))
+        setChatHistory((prev) =>
+          updateLatestScanCard(prev, (slots) => ({
+            ...slots,
+            [slot]: {
+              ...(slots[slot] || { filename: `${slot}.pdf` }),
+              status:
+                data.status === 'flag'
+                  ? 'flagged'
+                  : data.cache_hit
+                  ? 'cached'
+                  : 'verified',
+              note:
+                data.status === 'flag'
+                  ? 'Mismatch'
+                  : data.cache_hit
+                  ? 'Cached'
+                  : 'Parsed',
+            },
+          }))
+        )
+      } else if (data.tool === 'check_document_expiry' && data.status === 'flag') {
+        setChatHistory((prev) =>
+          updateLatestScanCard(prev, (slots) => ({
+            ...slots,
+            compliance_doc: {
+              ...(slots.compliance_doc || { filename: 'compliance_doc.pdf' }),
+              status: 'flagged',
+              note: 'Expired',
+            },
+          }))
+        )
+      } else if (data.tool === 'verify_stamp_signature' && data.status === 'flag') {
+        const issueType = data.data?.issue_type
+        const note = issueType === 'STAMP_MISMATCH' ? 'Stamp Mismatch' : 'Unsigned'
+        const flaggedSlots = Array.isArray(data.data?.missing_slots) && data.data.missing_slots.length > 0
+          ? data.data.missing_slots
+          : [
+              ...(String(data.summary || '').includes('Bank Proof') ? ['bank_proof'] : []),
+              ...(String(data.summary || '').includes('Compliance') ? ['compliance_doc'] : []),
+            ]
+        if (flaggedSlots.length > 0) {
+          setChatHistory((prev) =>
+            updateLatestScanCard(prev, (slots) => {
+              const next = { ...slots }
+              for (const s of flaggedSlots) {
+                if (next[s]) {
+                  next[s] = { ...next[s], status: 'flagged', note }
+                }
+              }
+              return next
+            })
+          )
+        }
       }
       return
     }
@@ -758,7 +841,7 @@ export default function VendorPortal() {
       }))
       prepareFixWidget(data.fix_widget)
       setChatHistory((prev) => [
-        ...prev,
+        ...finalizeScanCardSlots(prev, 'verified', 'Parsed'),
         {
           id: `fix-${Date.now()}`,
           sender: 'agent',
@@ -783,7 +866,7 @@ export default function VendorPortal() {
         setExtractedData(cleanExt)
       }
       setChatHistory((prev) => [
-        ...prev,
+        ...finalizeScanCardSlots(prev, 'verified', 'Parsed'),
         {
           id: `ticket-${Date.now()}`,
           sender: 'agent',
@@ -815,6 +898,7 @@ export default function VendorPortal() {
 
     if (eventName === 'error') {
       setLiveStatusMsg('')
+      setChatHistory((prev) => finalizeScanCardSlots(prev, 'flagged', 'Error'))
       setStreamError(data.message || 'Verification failed due to a server error.')
     }
   }
@@ -865,6 +949,30 @@ export default function VendorPortal() {
             tax_cert: files.tax_cert.name,
             bank_proof: files.bank_proof.name,
             compliance_doc: files.compliance_doc.name,
+          },
+        },
+      },
+      {
+        id: `scan-${Date.now()}`,
+        sender: 'agent',
+        message_type: 'scan_card',
+        content: {
+          slots: {
+            tax_cert: {
+              filename: files.tax_cert.name,
+              status: 'scanning',
+              note: 'Extracting fields...',
+            },
+            bank_proof: {
+              filename: files.bank_proof.name,
+              status: 'scanning',
+              note: 'Extracting fields...',
+            },
+            compliance_doc: {
+              filename: files.compliance_doc.name,
+              status: 'scanning',
+              note: 'Extracting fields...',
+            },
           },
         },
       },
@@ -927,6 +1035,10 @@ export default function VendorPortal() {
 
     setActiveFixWidget(null)
     setIsStreaming(true)
+    const reuploadSlot =
+      !skip && activeFixWidget.widget_type === 'reupload' && fixFile
+        ? activeFixWidget.target_slot
+        : null
     setChatHistory((prev) => [
       ...prev,
       {
@@ -935,6 +1047,31 @@ export default function VendorPortal() {
         message_type: 'text',
         content: { text: summaryText },
       },
+      ...(reuploadSlot
+        ? [
+            {
+              id: `scan-clarify-${Date.now()}`,
+              sender: 'agent',
+              message_type: 'scan_card',
+              content: {
+                slots: {
+                  tax_cert:
+                    reuploadSlot === 'tax_cert'
+                      ? { filename: fixFile.name, status: 'scanning', note: 'Extracting fields...' }
+                      : { filename: files.tax_cert?.name || 'tax_cert.pdf', status: 'unchanged', note: 'Retained' },
+                  bank_proof:
+                    reuploadSlot === 'bank_proof'
+                      ? { filename: fixFile.name, status: 'scanning', note: 'Extracting fields...' }
+                      : { filename: files.bank_proof?.name || 'bank_proof.pdf', status: 'unchanged', note: 'Retained' },
+                  compliance_doc:
+                    reuploadSlot === 'compliance_doc'
+                      ? { filename: fixFile.name, status: 'scanning', note: 'Extracting fields...' }
+                      : { filename: files.compliance_doc?.name || 'compliance_doc.pdf', status: 'unchanged', note: 'Retained' },
+                },
+              },
+            },
+          ]
+        : []),
     ])
 
     try {
@@ -1339,6 +1476,10 @@ export default function VendorPortal() {
                     {msg.content?.text}
                   </div>
                 )
+              }
+
+              if (msg.message_type === 'scan_card') {
+                return <DocumentScanCard key={msg.id} slots={msg.content?.slots} />
               }
 
               if (msg.message_type === 'form_card') {
