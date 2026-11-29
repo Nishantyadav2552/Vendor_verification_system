@@ -839,3 +839,63 @@ Rules:
         parsed = VendorEmailDraftResult.model_validate_json(response.text)
 
     return f"Subject: {parsed.subject}\n\n{parsed.body}"
+
+
+def split_email_subject_body(raw_draft: str, default_subject: str) -> tuple[str, str]:
+    """Extract subject and body from a 'Subject: ...\\n\\n...' draft string."""
+    text = (raw_draft or "").strip()
+    if not text:
+        return default_subject, ""
+    lines = text.splitlines()
+    first = lines[0].strip()
+    if first.lower().startswith("subject:"):
+        subject = first[8:].strip() or default_subject
+        body = "\n".join(lines[1:]).lstrip("\r\n").strip()
+        return subject, body
+    return default_subject, text
+
+
+def send_dummy_email(
+    ticket_id: str,
+    ticket_code: str,
+    recipient_email: str,
+    subject: str,
+    body: str,
+    email_type: str,
+    db: Optional[DatabaseClient] = None,
+    actor: str = "agent",
+) -> dict[str, Any]:
+    """
+    Simulate sending an email by recording it in `sent_emails`, logging an
+    `email_sent` audit trail entry, and printing a console line.
+    """
+    client = db or db_client
+    clean_recipient = (recipient_email or "").strip() or "vendor-noreply@example.com"
+    clean_subject = (subject or "").strip() or f"Vendor Onboarding Update ({ticket_code})"
+    clean_body = (body or "").strip()
+
+    record = client.add_sent_email(
+        ticket_id=ticket_id,
+        ticket_code=ticket_code,
+        recipient_email=clean_recipient,
+        subject=clean_subject,
+        body=clean_body,
+        email_type=email_type,
+        delivery_status="SIMULATED_SENT",
+    )
+    client.add_audit_log(
+        ticket_id=ticket_id,
+        actor=actor,
+        action="email_sent",
+        details={
+            "email_id": record.get("id"),
+            "ticket_code": ticket_code,
+            "recipient_email": clean_recipient,
+            "subject": clean_subject,
+            "email_type": email_type,
+            "delivery_status": "SIMULATED_SENT",
+            "summary": f"Simulated email dispatched to {clean_recipient} ({email_type}).",
+        },
+    )
+    print(f"[Dummy Email] Sent to {clean_recipient} | Subject: {clean_subject}")
+    return record

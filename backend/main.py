@@ -15,7 +15,8 @@ from db import (
     get_onboarding_session,
     get_onboarding_session_by_vendor,
 )
-from schemas import OverrideRequest, VendorSessionRequest
+from schemas import OverrideRequest, ResendEmailRequest, VendorSessionRequest
+from tools import send_dummy_email, split_email_subject_body
 
 load_dotenv()
 
@@ -369,10 +370,12 @@ async def get_ticket_detail(ticket_id: str) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail=f"Ticket '{ticket_id}' not found.")
         chat_messages = db_client.get_chat_messages(ticket_id)
         audit_logs = db_client.get_audit_logs(ticket_id)
+        sent_emails = db_client.list_sent_emails(ticket_id)
         return {
             "ticket": ticket,
             "chat_messages": chat_messages,
             "audit_logs": audit_logs,
+            "sent_emails": sent_emails,
         }
     except HTTPException:
         raise
@@ -516,3 +519,74 @@ async def mock_bank_registry_lookup(bank_code: str) -> JSONResponse:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Mock Bank lookup failed: {exc}") from exc
+
+
+@app.get("/api/emails")
+async def list_emails(ticket_id: Optional[str] = Query(None)) -> dict[str, Any]:
+    try:
+        emails = db_client.list_sent_emails(ticket_id=ticket_id)
+        return {"emails": emails}
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to list sent emails: {exc}") from exc
+
+
+@app.post("/api/tickets/{ticket_id}/resend-email")
+async def resend_ticket_email(
+    ticket_id: str,
+    req: Optional[ResendEmailRequest] = None,
+) -> dict[str, Any]:
+    try:
+        ticket = db_client.get_ticket(ticket_id)
+        if not ticket:
+            raise HTTPException(status_code=404, detail=f"Ticket '{ticket_id}' not found.")
+
+        payload = req or ResendEmailRequest()
+        submitted = ticket.get("submitted_data") or {}
+        recipient = (
+            (payload.recipient_email or "").strip()
+            or (submitted.get("contact_email") or "").strip()
+            or "vendor-noreply@example.com"
+        )
+
+        status_to_type = {
+            "PENDING": "ACTION_REQUIRED",
+            "REJECTED": "REJECTION_NOTICE",
+            "APPROVED": "APPROVAL_CONFIRMATION",
+        }
+        email_type = payload.email_type or status_to_type.get(
+            ticket.get("status", ""), "ACTION_REQUIRED"
+        )
+
+        default_subject = f"Vendor Onboarding Update — {ticket['ticket_code']}"
+        draft_subject, draft_body = split_email_subject_body(
+            ticket.get("vendor_email_draft") or "",
+            default_subject,
+        )
+        subject = (payload.subject or "").strip() or draft_subject
+        body = (payload.body or "").strip() or draft_body
+
+        if not body:
+            raise HTTPException(
+                status_code=400,
+                detail="Email body cannot be empty when resending.",
+            )
+
+        record = send_dummy_email(
+            ticket_id=ticket_id,
+            ticket_code=ticket["ticket_code"],
+            recipient_email=recipient,
+            subject=subject,
+            body=body,
+            email_type=email_type,
+            db=db_client,
+            actor="human_reviewer",
+        )
+        return {"email": record, "ticket_id": ticket_id}
+    except HTTPException:
+        raise
+    except ConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to resend email: {exc}") from exc

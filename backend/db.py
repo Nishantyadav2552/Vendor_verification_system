@@ -326,6 +326,42 @@ class DatabaseClient:
         except Exception:
             return None
 
+    def add_sent_email(
+        self,
+        ticket_id: str,
+        ticket_code: str,
+        recipient_email: str,
+        subject: str,
+        body: str,
+        email_type: str,
+        delivery_status: str = "SIMULATED_SENT",
+    ) -> dict[str, Any]:
+        client = self._get_client()
+        res = (
+            client.table("sent_emails")
+            .insert(
+                {
+                    "ticket_id": ticket_id,
+                    "ticket_code": ticket_code,
+                    "recipient_email": recipient_email,
+                    "subject": subject,
+                    "body": body,
+                    "email_type": email_type,
+                    "delivery_status": delivery_status,
+                }
+            )
+            .execute()
+        )
+        return res.data[0]
+
+    def list_sent_emails(self, ticket_id: Optional[str] = None) -> list[dict[str, Any]]:
+        client = self._get_client()
+        query = client.table("sent_emails").select("*").order("sent_at", desc=True)
+        if ticket_id:
+            query = query.eq("ticket_id", ticket_id)
+        res = query.execute()
+        return res.data or []
+
     def query_duplicate_tickets(
         self,
         tax_id: str,

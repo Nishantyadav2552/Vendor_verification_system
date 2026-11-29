@@ -582,7 +582,10 @@ export default function VendorPortal() {
             risk_level: finalTicket.risk_level,
             summary: data.summary,
             vendor_email_draft: finalTicket.vendor_email_draft,
+            contact_email: finalTicket?.submitted_data?.contact_email || formData.contact_email || '',
+            email_dispatch: data.dispatched_email || null,
             failed_checks: data.failed_checks || [],
+            info_flags: data.info_flags || [],
           },
         },
       ])
@@ -1230,6 +1233,14 @@ export default function VendorPortal() {
                         <pre className="whitespace-pre-wrap font-sans text-xs text-[#111827] leading-relaxed">
                           {tc.vendor_email_draft}
                         </pre>
+                        <p className="mt-2 border-t border-[#E5E7EB] pt-2 font-mono text-xs text-[#6B7280]">
+                          Notification dispatched to{' '}
+                          {tc.contact_email ||
+                            tc.email_dispatch?.recipient_email ||
+                            formData.contact_email ||
+                            'vendor-noreply@example.com'}{' '}
+                          (Simulated)
+                        </p>
                       </div>
                     )}
                   </div>

@@ -88,6 +88,38 @@ class FakeDB:
     def get_mock_bank_record(self, bank_code):
         return self.bank_mock.get((bank_code or "").strip().upper())
 
+    def add_sent_email(
+        self,
+        ticket_id,
+        ticket_code,
+        recipient_email,
+        subject,
+        body,
+        email_type,
+        delivery_status="SIMULATED_SENT",
+    ):
+        if not hasattr(self, "sent_emails"):
+            self.sent_emails = []
+        row = {
+            "id": f"email-{len(self.sent_emails) + 1}",
+            "ticket_id": ticket_id,
+            "ticket_code": ticket_code,
+            "recipient_email": recipient_email,
+            "subject": subject,
+            "body": body,
+            "email_type": email_type,
+            "delivery_status": delivery_status,
+            "sent_at": "2026-11-29T10:00:00Z",
+        }
+        self.sent_emails.insert(0, row)
+        return row
+
+    def list_sent_emails(self, ticket_id=None):
+        emails = getattr(self, "sent_emails", [])
+        if ticket_id:
+            return [e for e in emails if e["ticket_id"] == ticket_id]
+        return list(emails)
+
     def is_configured(self):
         return True
 
@@ -1153,6 +1185,32 @@ async def test_fastapi_endpoints_with_asgi():
 
             bad_slot = await client.get(f"/api/tickets/{tid}/documents/unknown_slot")
             assert bad_slot.status_code == 400
+
+            # 10c2. Simulated Outbox & Resend Email endpoints
+            outbox_all = await client.get("/api/emails")
+            assert outbox_all.status_code == 200
+            assert len(outbox_all.json()["emails"]) >= 1
+
+            outbox_filtered = await client.get(f"/api/emails?ticket_id={tid}")
+            assert outbox_filtered.status_code == 200
+            assert len(outbox_filtered.json()["emails"]) == 1
+            assert outbox_filtered.json()["emails"][0]["delivery_status"] == "SIMULATED_SENT"
+            assert outbox_filtered.json()["emails"][0]["email_type"] == "ACTION_REQUIRED"
+
+            resend_res = await client.post(
+                f"/api/tickets/{tid}/resend-email",
+                json={
+                    "recipient_email": "ops@cloudspark.io",
+                    "subject": "Updated Notice: CloudSpark",
+                    "body": "Please confirm your DBA document.",
+                },
+            )
+            assert resend_res.status_code == 200
+            assert resend_res.json()["email"]["recipient_email"] == "ops@cloudspark.io"
+            assert resend_res.json()["email"]["subject"] == "Updated Notice: CloudSpark"
+
+            outbox_after = await client.get(f"/api/emails?ticket_id={tid}")
+            assert len(outbox_after.json()["emails"]) == 2
 
             # 10d. Delete ticket endpoint removes ticket from reviewer DB
             del_res = await client.delete(f"/api/tickets/{tid}")

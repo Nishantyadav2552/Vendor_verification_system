@@ -149,7 +149,23 @@ ON CONFLICT (bank_code) DO UPDATE SET
     verified_holder_name = EXCLUDED.verified_holder_name,
     status = EXCLUDED.status;
 
--- 7. Storage bucket: vendor-docs
+-- 7. Simulated Outbox: sent_emails
+CREATE TABLE IF NOT EXISTS public.sent_emails (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_id UUID REFERENCES public.tickets(id) ON DELETE CASCADE,
+    ticket_code TEXT NOT NULL,
+    recipient_email TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    email_type TEXT NOT NULL CHECK (email_type IN ('ACTION_REQUIRED', 'REJECTION_NOTICE', 'APPROVAL_CONFIRMATION')),
+    delivery_status TEXT NOT NULL DEFAULT 'SIMULATED_SENT',
+    sent_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sent_emails_ticket_id ON public.sent_emails(ticket_id);
+CREATE INDEX IF NOT EXISTS idx_sent_emails_sent_at ON public.sent_emails(sent_at DESC);
+
+-- 8. Storage bucket: vendor-docs
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('vendor-docs', 'vendor-docs', false)
 ON CONFLICT (id) DO NOTHING;

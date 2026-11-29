@@ -77,6 +77,28 @@ export function getTicketDocumentUrl(ticketId, docSlot) {
   return `${API_BASE}/api/tickets/${encodeURIComponent(ticketId)}/documents/${encodeURIComponent(docSlot)}`
 }
 
+export async function listSentEmails(ticketId) {
+  const qs = ticketId ? `?ticket_id=${encodeURIComponent(ticketId)}` : ''
+  const res = await fetch(`${API_BASE}/api/emails${qs}`)
+  if (!res.ok) throw await parseErrorResponse(res)
+  return res.json()
+}
+
+export async function resendTicketEmail(ticketId, { recipientEmail, subject, body, emailType } = {}) {
+  const payload = {}
+  if (recipientEmail !== undefined) payload.recipient_email = recipientEmail
+  if (subject !== undefined) payload.subject = subject
+  if (body !== undefined) payload.body = body
+  if (emailType !== undefined) payload.email_type = emailType
+  const res = await fetch(`${API_BASE}/api/tickets/${encodeURIComponent(ticketId)}/resend-email`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) throw await parseErrorResponse(res)
+  return res.json()
+}
+
 /**
  * Stream SSE events from a POST multipart/form-data endpoint (/api/vendor/submit or /api/vendor/clarify).
  * Handles chunked boundaries, `: keepalive` comments, network disconnects, and HTTP errors cleanly.

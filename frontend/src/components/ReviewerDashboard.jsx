@@ -12,9 +12,11 @@ import {
   Filter,
   History,
   Loader2,
+  Mail,
   Maximize2,
   RefreshCw,
   Search,
+  Send,
   Trash2,
   UserCheck,
   X,
@@ -24,11 +26,49 @@ import {
   deleteTicket,
   getTicketDetail,
   getTicketDocumentUrl,
+  listSentEmails,
   listTickets,
   overrideTicket,
+  resendTicketEmail,
 } from '../api'
 import DocumentPreviewModal from './DocumentPreviewModal'
 import { RiskBadge, StatusBadge } from './StatusBadges'
+
+function splitEmailDraft(rawDraft, fallbackSubject = '') {
+  const text = (rawDraft || '').trim()
+  if (!text) return { subject: fallbackSubject, body: '' }
+  const lines = text.split('\n')
+  const first = (lines[0] || '').trim()
+  if (first.toLowerCase().startsWith('subject:')) {
+    return {
+      subject: first.slice(8).trim() || fallbackSubject,
+      body: lines.slice(1).join('\n').trimStart(),
+    }
+  }
+  return { subject: fallbackSubject, body: text }
+}
+
+function EmailTypeBadge({ type }) {
+  const styles = {
+    ACTION_REQUIRED: 'border-amber-200 bg-amber-50 text-amber-700',
+    REJECTION_NOTICE: 'border-rose-200 bg-rose-50 text-rose-700',
+    APPROVAL_CONFIRMATION: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  }
+  const labels = {
+    ACTION_REQUIRED: 'Action Required',
+    REJECTION_NOTICE: 'Rejection Notice',
+    APPROVAL_CONFIRMATION: 'Approval Confirmation',
+  }
+  return (
+    <span
+      className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-xs font-medium ${
+        styles[type] || 'border-[#E5E7EB] bg-[#F8F9FA] text-[#6B7280]'
+      }`}
+    >
+      {labels[type] || type || 'NOTICE'}
+    </span>
+  )
+}
 
 function formatDate(iso) {
   if (!iso) return '—'
@@ -165,6 +205,36 @@ export default function ReviewerDashboard() {
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
 
+  const [activeView, setActiveView] = useState('tickets')
+  const [emails, setEmails] = useState([])
+  const [emailsLoading, setEmailsLoading] = useState(false)
+  const [emailsError, setEmailsError] = useState('')
+  const [selectedEmail, setSelectedEmail] = useState(null)
+  const [resendSubject, setResendSubject] = useState('')
+  const [resendBody, setResendBody] = useState('')
+  const [resendBusy, setResendBusy] = useState(false)
+  const [toastMessage, setToastMessage] = useState('')
+
+  const showToast = useCallback((msg) => {
+    setToastMessage(msg)
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? '' : prev))
+    }, 3500)
+  }, [])
+
+  const fetchEmails = useCallback(async () => {
+    setEmailsLoading(true)
+    setEmailsError('')
+    try {
+      const res = await listSentEmails()
+      setEmails(res.emails || [])
+    } catch (err) {
+      setEmailsError(err.message || 'Failed to load sent emails.')
+    } finally {
+      setEmailsLoading(false)
+    }
+  }, [])
+
   const loadTicketDetail = useCallback(async (ticketId, openOverlay = false) => {
     setSelectedTicketId(ticketId)
     if (openOverlay) setDrawerOpen(true)
@@ -175,6 +245,18 @@ export default function ReviewerDashboard() {
     try {
       const res = await getTicketDetail(ticketId)
       setDetailData(res)
+      const latestSent = res?.sent_emails?.[0]
+      if (latestSent) {
+        setResendSubject(latestSent.subject || '')
+        setResendBody(latestSent.body || '')
+      } else {
+        const parsed = splitEmailDraft(
+          res?.ticket?.vendor_email_draft || '',
+          `Vendor Onboarding Update — ${res?.ticket?.ticket_code || ''}`
+        )
+        setResendSubject(parsed.subject)
+        setResendBody(parsed.body)
+      }
     } catch (err) {
       setDetailError(err.message || 'Failed to load ticket inspection details.')
     } finally {
@@ -211,6 +293,33 @@ export default function ReviewerDashboard() {
   useEffect(() => {
     fetchTickets()
   }, [fetchTickets])
+
+  useEffect(() => {
+    if (activeView === 'outbox') {
+      fetchEmails()
+    }
+  }, [activeView, fetchEmails])
+
+  const handleResendEmail = async () => {
+    if (!detailData?.ticket?.id) return
+    setResendBusy(true)
+    try {
+      const res = await resendTicketEmail(detailData.ticket.id, {
+        subject: resendSubject.trim(),
+        body: resendBody.trim(),
+      })
+      const refreshed = await getTicketDetail(detailData.ticket.id)
+      setDetailData(refreshed)
+      if (activeView === 'outbox') {
+        await fetchEmails()
+      }
+      showToast(`Simulated email resent to ${res?.email?.recipient_email || 'vendor'}`)
+    } catch (err) {
+      setDetailError(err.message || 'Failed to resend email.')
+    } finally {
+      setResendBusy(false)
+    }
+  }
 
   const handleDeleteTicket = async (ticketId) => {
     if (!ticketId) return
@@ -370,7 +479,7 @@ export default function ReviewerDashboard() {
           {[
             { id: 'comparison', label: 'Submitted vs. Extracted' },
             { id: 'trace', label: `Audit Trace (${detailData.audit_logs?.length || 0})` },
-            { id: 'email', label: 'Notice Draft' },
+            { id: 'email', label: 'Vendor Communication' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -515,16 +624,21 @@ export default function ReviewerDashboard() {
           )}
 
           {inspectorTab === 'email' && (
-            <div className="space-y-2">
+            <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
-                  Vendor Action Notice
-                </span>
+                <div>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                    Vendor Communication (Simulated Outbox)
+                  </span>
+                  <p className="font-mono text-xs text-[#6B7280] mt-0.5">
+                    Recipient: {t.submitted_data?.contact_email || 'vendor-noreply@example.com'}
+                  </p>
+                </div>
                 {t.vendor_email_draft && (
                   <button
                     type="button"
                     onClick={() => {
-                      navigator.clipboard?.writeText(t.vendor_email_draft)
+                      navigator.clipboard?.writeText(`Subject: ${resendSubject}\n\n${resendBody}`)
                       setCopiedEmail(true)
                       setTimeout(() => setCopiedEmail(false), 2000)
                     }}
@@ -544,9 +658,66 @@ export default function ReviewerDashboard() {
                   </button>
                 )}
               </div>
-              <pre className="whitespace-pre-wrap rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3 font-sans text-xs text-[#111827] leading-relaxed">
-                {t.vendor_email_draft || 'No email notice drafted for this ticket yet.'}
-              </pre>
+
+              {Array.isArray(detailData.sent_emails) && detailData.sent_emails.length > 0 && (
+                <div className="rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-2.5 space-y-1.5">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                    Dispatched Log ({detailData.sent_emails.length})
+                  </p>
+                  {detailData.sent_emails.slice(0, 3).map((em) => (
+                    <div
+                      key={em.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <EmailTypeBadge type={em.email_type} />
+                        <span className="truncate font-medium text-[#111827]">{em.subject}</span>
+                      </div>
+                      <span className="font-mono text-xs tabular-nums text-[#6B7280] shrink-0">
+                        {formatDate(em.sent_at)} · {em.delivery_status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-2 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#6B7280] mb-1">Subject</label>
+                  <input
+                    type="text"
+                    value={resendSubject}
+                    onChange={(e) => setResendSubject(e.target.value)}
+                    placeholder="Email subject..."
+                    className="w-full rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#6B7280] mb-1">Body</label>
+                  <textarea
+                    rows={6}
+                    value={resendBody}
+                    onChange={(e) => setResendBody(e.target.value)}
+                    placeholder="No email notice drafted for this ticket yet."
+                    className="w-full rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 font-sans text-xs text-[#111827] leading-relaxed focus:border-[#111827] focus:outline-none"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={resendBusy || !resendBody.trim()}
+                    onClick={handleResendEmail}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[#111827] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1F2937] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {resendBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    Resend Email
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -606,8 +777,49 @@ export default function ReviewerDashboard() {
 
   return (
     <div className="flex h-full w-full flex-col gap-3 px-4 py-3 sm:px-6 lg:overflow-hidden">
-      {/* 4 Flat White KPI Metric Cards */}
-      <div className="shrink-0 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* Secondary Dashboard View Switcher */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center rounded-md border border-[#D1D5DB] bg-white p-0.5 shadow-[0_1px_2px_rgba(17,24,39,0.04)]">
+          <button
+            type="button"
+            onClick={() => setActiveView('tickets')}
+            className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
+              activeView === 'tickets'
+                ? 'bg-[#111827] text-white'
+                : 'text-[#6B7280] hover:text-[#111827]'
+            }`}
+          >
+            Tickets
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('outbox')}
+            className={`inline-flex items-center gap-1.5 rounded px-3 py-1 text-xs font-medium transition-colors ${
+              activeView === 'outbox'
+                ? 'bg-[#111827] text-white'
+                : 'text-[#6B7280] hover:text-[#111827]'
+            }`}
+          >
+            <Mail className="h-3.5 w-3.5" />
+            Sent Emails (Outbox)
+          </button>
+        </div>
+        {activeView === 'outbox' && (
+          <button
+            type="button"
+            onClick={fetchEmails}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] hover:bg-gray-50"
+          >
+            <RefreshCw className={`h-3 w-3 text-[#6B7280] ${emailsLoading ? 'animate-spin' : ''}`} />
+            Refresh Outbox
+          </button>
+        )}
+      </div>
+
+      {activeView === 'tickets' ? (
+        <>
+          {/* 4 Flat White KPI Metric Cards */}
+          <div className="shrink-0 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-lg border border-[#D1D5DB] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
           <p className="text-xs uppercase tracking-wider text-[#6B7280]">Total Tickets</p>
           <p className="mt-1 text-2xl font-semibold tabular-nums text-[#111827]">{kpis.total}</p>
@@ -861,6 +1073,98 @@ export default function ReviewerDashboard() {
           {renderInspectorBody(true)}
         </aside>
       </div>
+        </>
+      ) : (
+        /* Sent Emails (Simulated Outbox) Table */
+        <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-lg border border-[#D1D5DB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
+          <div className="shrink-0 flex items-center justify-between border-b border-[#D1D5DB] bg-[#F8FAFC] px-4 py-2.5">
+            <div>
+              <h2 className="text-sm font-semibold text-[#111827]">Simulated Outbox</h2>
+              <p className="text-xs text-[#6B7280]">
+                Automated vendor notifications and reviewer resends logged without external SMTP.
+              </p>
+            </div>
+            <span className="rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 font-mono text-xs tabular-nums text-[#6B7280]">
+              {emails.length} {emails.length === 1 ? 'email' : 'emails'}
+            </span>
+          </div>
+
+          {emailsError && (
+            <div className="m-3 flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+              <span>{emailsError}</span>
+            </div>
+          )}
+
+          <div className="flex-1 min-h-0 overflow-auto">
+            <table className="min-w-full divide-y divide-[#E5E7EB] text-left text-sm">
+              <thead className="sticky top-0 z-10 bg-[#F8FAFC] text-xs font-medium uppercase tracking-wider text-[#6B7280] border-b border-[#D1D5DB]">
+                <tr>
+                  <th className="px-4 py-2.5">Timestamp</th>
+                  <th className="px-4 py-2.5">Ticket Code</th>
+                  <th className="px-4 py-2.5">Recipient Email</th>
+                  <th className="px-4 py-2.5">Type</th>
+                  <th className="px-4 py-2.5">Subject</th>
+                  <th className="px-4 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E5E7EB] bg-white">
+                {emailsLoading && emails.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-xs text-[#6B7280]">
+                      <Loader2 className="mx-auto h-5 w-5 animate-spin text-[#111827] mb-2" />
+                      Loading simulated outbox...
+                    </td>
+                  </tr>
+                ) : emails.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-xs text-[#6B7280]">
+                      No simulated emails dispatched yet. Submit a vendor application to generate notifications.
+                    </td>
+                  </tr>
+                ) : (
+                  emails.map((em) => (
+                    <tr
+                      key={em.id}
+                      onClick={() => setSelectedEmail(em)}
+                      className="cursor-pointer transition-colors hover:bg-[#F8FAFC]"
+                    >
+                      <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-[#6B7280] whitespace-nowrap">
+                        {formatDate(em.sent_at)}
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-xs font-semibold text-[#111827] whitespace-nowrap">
+                        {em.ticket_code}
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-xs text-[#111827]">
+                        {em.recipient_email}
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        <EmailTypeBadge type={em.email_type} />
+                      </td>
+                      <td className="px-4 py-2.5 text-xs text-[#111827] max-w-md truncate">
+                        {em.subject}
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setSelectedEmail(em)
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#D1D5DB] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-gray-50"
+                        >
+                          <Eye className="h-3 w-3 text-[#6B7280]" />
+                          Preview
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Slide-Over Inspection Drawer */}
       {drawerOpen && selectedTicketId && (
@@ -935,6 +1239,64 @@ export default function ReviewerDashboard() {
 
       {/* Uploaded Document Preview Modal */}
       <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
+
+      {/* Outbox Email Preview Modal */}
+      {selectedEmail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+          <div className="w-full max-w-2xl rounded-lg border border-[#D1D5DB] bg-white shadow-sm overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#D1D5DB] bg-[#F8FAFC] px-5 py-3.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Mail className="h-4 w-4 text-[#111827] shrink-0" />
+                <h3 className="text-sm font-semibold text-[#111827] truncate">
+                  {selectedEmail.subject}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedEmail(null)}
+                className="rounded-md p-1.5 text-[#6B7280] hover:bg-gray-200/70 hover:text-[#111827]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3 rounded-md border border-[#E5E7EB] bg-[#F8F9FA] p-3 text-xs">
+                <div>
+                  <span className="text-[#6B7280]">To:</span>{' '}
+                  <span className="font-mono text-[#111827]">{selectedEmail.recipient_email}</span>
+                </div>
+                <div>
+                  <span className="text-[#6B7280]">Ticket:</span>{' '}
+                  <span className="font-mono font-semibold text-[#111827]">
+                    {selectedEmail.ticket_code}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[#6B7280]">Type:</span>{' '}
+                  <EmailTypeBadge type={selectedEmail.email_type} />
+                </div>
+                <div>
+                  <span className="text-[#6B7280]">Sent:</span>{' '}
+                  <span className="font-mono tabular-nums text-[#111827]">
+                    {formatDate(selectedEmail.sent_at)}
+                  </span>
+                </div>
+              </div>
+              <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md border border-[#E5E7EB] bg-white p-4 font-sans text-xs text-[#111827] leading-relaxed">
+                {selectedEmail.body}
+              </pre>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Toast Confirmation */}
+      {toastMessage && (
+        <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800 shadow-sm">
+          <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
     </div>
   )
 }

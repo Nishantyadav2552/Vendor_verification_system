@@ -19,6 +19,8 @@ from tools import (
     draft_vendor_email,
     parse_and_classify_batch_docs,
     parse_and_classify_doc,
+    send_dummy_email,
+    split_email_subject_body,
     validate_jurisdiction_format,
     verify_bank_registry,
     verify_gst_registry,
@@ -1108,6 +1110,29 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
             },
         )
 
+        email_type_map = {
+            "PENDING": "ACTION_REQUIRED",
+            "REJECTED": "REJECTION_NOTICE",
+            "APPROVED": "APPROVAL_CONFIRMATION",
+        }
+        email_type = email_type_map.get(final_status, "ACTION_REQUIRED")
+        default_subject = f"Vendor Onboarding {final_status.title()} — {final_ticket['ticket_code']}"
+        email_subject, email_body = split_email_subject_body(email_draft, default_subject)
+        recipient_email = (
+            (submitted_data.get("contact_email") or "").strip()
+            or "vendor-noreply@example.com"
+        )
+        dispatched_email = send_dummy_email(
+            ticket_id=ticket_id,
+            ticket_code=final_ticket["ticket_code"],
+            recipient_email=recipient_email,
+            subject=email_subject,
+            body=email_body,
+            email_type=email_type,
+            db=db,
+            actor="agent",
+        )
+
         summary_msg = {
             "APPROVED": "All compliance, format, expiry, and cross-document checks passed. Your vendor onboarding is approved!",
             "REJECTED": "Onboarding halted due to a hard compliance/credibility conflict. See the rejection notice below.",
@@ -1125,6 +1150,13 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 "risk_level": risk_level,
                 "summary": summary_msg,
                 "vendor_email_draft": email_draft,
+                "contact_email": recipient_email,
+                "email_dispatch": {
+                    "id": dispatched_email.get("id"),
+                    "recipient_email": recipient_email,
+                    "email_type": email_type,
+                    "delivery_status": dispatched_email.get("delivery_status", "SIMULATED_SENT"),
+                },
                 "failed_checks": failed,
                 "info_flags": info_flags,
             },
@@ -1137,6 +1169,7 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
                 "summary": summary_msg,
                 "failed_checks": failed,
                 "info_flags": info_flags,
+                "dispatched_email": dispatched_email,
             },
         )
 

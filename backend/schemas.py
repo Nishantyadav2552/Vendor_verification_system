@@ -11,6 +11,13 @@ class OverrideRequest(BaseModel):
     override_reason: str = Field(..., min_length=3, max_length=2000)
 
 
+class ResendEmailRequest(BaseModel):
+    recipient_email: Optional[str] = None
+    subject: Optional[str] = None
+    body: Optional[str] = None
+    email_type: Optional[Literal["ACTION_REQUIRED", "REJECTION_NOTICE", "APPROVAL_CONFIRMATION"]] = None
+
+
 class DocExtractionResult(BaseModel):
     classified_type: Literal["tax_cert", "bank_proof", "compliance_doc", "unrelated"]
     expected_type: str
