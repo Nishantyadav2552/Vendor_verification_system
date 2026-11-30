@@ -2207,8 +2207,8 @@ export default function VendorPortal() {
         {/* RIGHT PANEL: CI/CD Execution Log + Extracted Document Fields */}
         <aside className="lg:col-span-5 flex h-full min-h-0 flex-col gap-3 overflow-hidden">
           {/* Execution Timeline */}
-          <div className="shrink-0 rounded-lg border border-[#D1D5DB] bg-white p-4 shadow-[0_1px_2px_rgba(17,24,39,0.06)]">
-            <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2.5 mb-3">
+          <div className="flex-1 min-h-0 flex flex-col rounded-lg border border-[#D1D5DB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.06)] overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between border-b border-[#E5E7EB] px-4 py-3">
               <div>
                 <h2 className="text-sm font-semibold text-[#111827]">Verification Execution Log</h2>
                 <p className="font-mono text-xs text-[#6B7280] tabular-nums">
@@ -2227,8 +2227,9 @@ export default function VendorPortal() {
               </div>
             </div>
 
-            {/* Vertical CI/CD Timeline */}
-            <div className="relative pl-4">
+            {/* Scrollable Vertical CI/CD Timeline */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
+              <div className="relative pl-4">
               <div className="absolute left-[7px] top-2 bottom-2 w-px bg-[#E5E7EB]" />
               <div className="space-y-2.5">
                 {INITIAL_STEPS.map((step, stepIdx) => {
@@ -2402,6 +2403,7 @@ export default function VendorPortal() {
                   )
                 })}
               </div>
+            </div>
             </div>
           </div>
 
