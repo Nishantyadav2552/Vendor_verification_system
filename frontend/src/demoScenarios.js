@@ -51,7 +51,7 @@ export const DEMO_SCENARIOS = [
       contact_email: 'compliance@verveind.in',
     },
     expectedOutcome:
-      'India selected with malformed US-style EIN & truncated IFSC -> Clarification fix_widget prompts for valid GSTIN (33AAACV9102D1Z7) & IFSC (ICIC0000842).',
+      'India selected with malformed US-style EIN & truncated IFSC -> Clarification fix_widget prompts for valid GSTIN (33AAACV9102D1ZT) & IFSC (ICIC0000842).',
     mockFilesHint:
       'Upload from mock_docs/3_jurisdiction_conflict_verve/: tax_cert_verve.pdf, bank_proof_verve.pdf, compliance_iso_verve.pdf',
   },
@@ -64,7 +64,7 @@ export const DEMO_SCENARIOS = [
     formData: {
       legal_name: 'Kinetix Freight Services Pvt Ltd',
       country: 'India',
-      tax_id: '07AAACK6391P1Z3',
+      tax_id: '07AAACK6391P1ZX',
       bank_account: '604918273645',
       bank_code: 'UTIB0000391',
       contact_email: 'ops@kinetixfreight.in',

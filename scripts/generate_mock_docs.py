@@ -402,7 +402,7 @@ def generate_all() -> None:
         s3 / "tax_cert_verve.pdf",
         legal_name="Verve Industrial Components Pvt Ltd",
         trade_name="Verve Industrial Components Pvt Ltd",
-        gstin="33AAACV9102D1Z7",
+        gstin="33AAACV9102D1ZT",
         address="19 Guindy Industrial Estate, Chennai, Tamil Nadu 600032",
         reg_date="2019-11-19",
     )
@@ -429,7 +429,7 @@ def generate_all() -> None:
         s4 / "tax_cert_kinetix.pdf",
         legal_name="Kinetix Freight Services Pvt Ltd",
         trade_name="Kinetix Freight Services Pvt Ltd",
-        gstin="07AAACK6391P1Z3",
+        gstin="07AAACK6391P1ZX",
         address="88 Okhla Industrial Area Phase III, New Delhi 110020",
         reg_date="2022-01-15",
     )
