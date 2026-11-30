@@ -68,6 +68,22 @@ class OnboardingState(TypedDict, total=False):
     vendor_email_draft: str
 
 
+def _is_format_only_conflict(tr: dict[str, Any]) -> bool:
+    """Return True if cross_verify_fields HARD_CONFLICT only reflects fields that failed jurisdiction format."""
+    jur = tr.get("validate_jurisdiction_format") or {}
+    if jur.get("passed", True):
+        return False
+    invalid_fields = set(jur.get("invalid_fields") or [])
+    if not invalid_fields:
+        return False
+    cv = tr.get("cross_verify_fields") or {}
+    conflicts = [
+        c for c in (cv.get("comparisons") or [])
+        if c.get("classification") == "HARD_CONFLICT"
+    ]
+    return bool(conflicts) and all(c.get("field") in invalid_fields for c in conflicts)
+
+
 def _collect_failed_checks(state: OnboardingState) -> list[dict[str, Any]]:
     """Aggregate all failed deterministic, registry, authenticity, and AI cross-check items from tool_results."""
     tr = state.get("tool_results") or {}
@@ -130,7 +146,7 @@ def _collect_failed_checks(state: OnboardingState) -> list[dict[str, Any]]:
     cv = tr.get("cross_verify_fields")
     if cv:
         overall = cv.get("overall_classification", "EXACT_MATCH")
-        if overall == "HARD_CONFLICT":
+        if overall == "HARD_CONFLICT" and not _is_format_only_conflict(tr):
             conflicts = [
                 c for c in cv.get("comparisons", [])
                 if c.get("classification") == "HARD_CONFLICT"
@@ -1006,12 +1022,13 @@ def build_verification_graph(db: DatabaseClient, emit: EventSink):
         wl = tr.get("check_duplicates_watchlist") or {}
         cv = tr.get("cross_verify_fields") or {}
         cv_class = cv.get("overall_classification", "EXACT_MATCH")
+        cv_hard_conflict = cv_class == "HARD_CONFLICT" and not _is_format_only_conflict(tr)
         has_hard_registry_fail = any(
             fc.get("severity") == "hard_fraud" for fc in failed
         )
 
         # Hard fraud / credibility signal -> NO clarification loop
-        if wl.get("flagged", False) or cv_class == "HARD_CONFLICT" or has_hard_registry_fail:
+        if wl.get("flagged", False) or cv_hard_conflict or has_hard_registry_fail:
             return "reject_hard_fraud"
 
         # All checks pass
